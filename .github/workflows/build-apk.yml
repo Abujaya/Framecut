@@ -40,13 +40,32 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Ensure Android API 37 platform is installed
+      - name: Set up Android SDK (API 37)
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-37" || sdkmanager "platforms;android-37.0" || true
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER=$(command -v sdkmanager || ls "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager tidak ditemukan di $SDK_ROOT"
+            exit 1
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools"
+          PLATFORM_PKG=$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null | awk '/platforms;android-37/{print $1; exit}')
+          if [ -n "$PLATFORM_PKG" ]; then
+            echo "Installing platform: $PLATFORM_PKG"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$PLATFORM_PKG"
+          else
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" || true
+          fi
+          BT_PKG=$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null | awk '/build-tools;3[67]\./{print $1}' | sort -V | tail -n 1)
+          if [ -n "$BT_PKG" ]; then
+            echo "Installing build-tools: $BT_PKG"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$BT_PKG"
+          fi
+          ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools" || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -112,13 +131,32 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Ensure Android API 37 platform is installed
+      - name: Set up Android SDK (API 37)
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-37" || sdkmanager "platforms;android-37.0" || true
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER=$(command -v sdkmanager || ls "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager tidak ditemukan di $SDK_ROOT"
+            exit 1
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools"
+          PLATFORM_PKG=$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null | awk '/platforms;android-37/{print $1; exit}')
+          if [ -n "$PLATFORM_PKG" ]; then
+            echo "Installing platform: $PLATFORM_PKG"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$PLATFORM_PKG"
+          else
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" || true
+          fi
+          BT_PKG=$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null | awk '/build-tools;3[67]\./{print $1}' | sort -V | tail -n 1)
+          if [ -n "$BT_PKG" ]; then
+            echo "Installing build-tools: $BT_PKG"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$BT_PKG"
+          fi
+          ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools" || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
