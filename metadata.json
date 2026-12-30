@@ -1,0 +1,6 @@
+{
+  "name": "FrameCut",
+  "description": "AI-powered video editor with smart cuts, auto-captions, color grading presets, and Gemini frame analysis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
