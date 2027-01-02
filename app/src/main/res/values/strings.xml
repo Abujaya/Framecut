@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">FrameCut</string>
+    <string name="default_web_client_id" translatable="false"></string>
     <string name="studio_tagline">Robot Editor Video AI</string>
     <string name="hero_title">Cukup 1 prompt.\nVideo beres otomatis.</string>
     <string name="hero_subtitle">Tambah foto atau video, tulis keinginanmu, lalu pijit Kerjakan.</string>
