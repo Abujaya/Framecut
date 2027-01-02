@@ -16,6 +16,34 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+private fun persistDebugToken(context: Context, intent: Intent?): Boolean {
+    val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
+    if (debugToken.isNullOrEmpty()) return false
+    val persistenceKey = FirebaseApp.getInstance().persistenceKey
+    val prefs = context.getSharedPreferences(
+        "$DEBUG_STORE_PREFIX$persistenceKey",
+        Context.MODE_PRIVATE
+    )
+    // Synchronous commit ensures secret is persisted before provider factory reads it.
+    prefs.edit()
+        .putString(DEBUG_SECRET_KEY, debugToken)
+        .commit()
+    Log.d(TAG, "App Check debug secret configured successfully.")
+    return true
+}
+
+fun updateDebugTokenFromIntent(context: Context, intent: Intent?) {
+    if (!BuildConfig.DEBUG) return
+    try {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
+        persistDebugToken(context, intent)
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to update App Check debug token from intent", e)
+    }
+}
+
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         if (FirebaseApp.getApps(context).isEmpty()) {
@@ -23,20 +51,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         }
 
         if (BuildConfig.DEBUG) {
-            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
-
-            if (!debugToken.isNullOrEmpty()) {
-                val persistenceKey = FirebaseApp.getInstance().persistenceKey
-                val prefs = context.getSharedPreferences(
-                    "$DEBUG_STORE_PREFIX$persistenceKey",
-                    Context.MODE_PRIVATE
-                )
-                // Synchronous commit ensures secret is persisted before provider factory reads it.
-                prefs.edit()
-                    .putString(DEBUG_SECRET_KEY, debugToken)
-                    .commit()
-                Log.d(TAG, "App Check debug secret configured successfully.")
-            } else {
+            if (!persistDebugToken(context, intent)) {
                 Log.w(TAG, "No debug token found in Intent extra.")
             }
 

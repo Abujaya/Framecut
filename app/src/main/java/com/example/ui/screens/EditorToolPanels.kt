@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,9 +28,12 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FirstPage
 import androidx.compose.material.icons.rounded.LastPage
@@ -53,10 +60,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,11 +73,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.StyleDirectorResult
+import com.example.media.ComedySfxSynthesizer
+import com.example.media.VideoMediaHelper
+import com.example.media.inferShotMotion
+import com.example.media.inferShotSfx
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.model.AiCutSuggestion
 import com.example.model.AiLanguage
 import com.example.model.AiVoice
@@ -78,11 +97,13 @@ import com.example.model.CaptionPosition
 import com.example.model.CaptionStyle
 import com.example.model.DirectorChatMessage
 import com.example.model.FilterPreset
+import com.example.model.SpeedCurvePreset
 import com.example.model.VideoProject
 import com.example.model.WatermarkPosition
 import com.example.model.formatDurationShort
 import com.example.model.formatTimecode
 import com.example.ui.AiTaskState
+import com.example.ui.ShotImageGenState
 import com.example.ui.VoiceoverUiState
 import com.example.ui.components.TimecodePill
 import com.example.ui.theme.CaptionContainer
@@ -91,6 +112,7 @@ import com.example.ui.theme.CoralContainer
 import com.example.ui.theme.CoralPrimary
 import com.example.ui.theme.CyanAi
 import com.example.ui.theme.CyanContainer
+import com.example.ui.theme.ErrorContainerDark
 import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
@@ -98,6 +120,9 @@ import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceHigh
+import com.example.ui.theme.OnErrorContainerDark
+import com.example.ui.theme.StatusError
+import com.example.ui.theme.StatusSuccess
 import kotlin.math.roundToInt
 
 @Composable
@@ -232,13 +257,20 @@ fun AiToolsPanel(
     onLanguageChange: (AiLanguage) -> Unit,
     onVoiceSelect: (AiVoice) -> Unit,
     onGenerateVoiceover: (script: String, voice: AiVoice) -> Unit,
+    onGenerateFreeVoiceover: (script: String, voice: AiVoice) -> Unit = onGenerateVoiceover,
     onSaveVoiceoverDownloads: () -> Unit,
+    onRunAutoEdit: () -> Unit,
     onRunSmartCuts: () -> Unit,
     onRunAutoCaptions: () -> Unit,
     onRunColorDirector: () -> Unit,
     onApplyStyle: (StyleDirectorResult) -> Unit,
     onApplyCut: (AiCutSuggestion) -> Unit,
     onSendChat: (String) -> Unit,
+    onDismissAiBanner: () -> Unit,
+    shotImageStates: Map<Int, ShotImageGenState> = emptyMap(),
+    onGenerateShotImage: (Int) -> Unit = {},
+    onGenerateAllShotImages: () -> Unit = {},
+    onAttachShotPhoto: (Int, Uri) -> Unit = { _, _ -> },
 ) {
     val isBusy = aiTaskState is AiTaskState.Running
     var chatInput by remember { mutableStateOf("") }
@@ -271,6 +303,47 @@ fun AiToolsPanel(
                         ),
                     )
                 }
+            }
+        }
+
+        // 1-tap full AI Auto-Edit button (Cut + Color/Speed + Captions)
+        Button(
+            onClick = onRunAutoEdit,
+            enabled = !isBusy,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = CyanAi,
+                contentColor = ObsidianBg,
+                disabledContainerColor = CyanContainer,
+                disabledContentColor = CyanAi,
+            ),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("ai_auto_edit_button"),
+        ) {
+            if (isBusy && aiTaskState is AiTaskState.Running) {
+                CircularProgressIndicator(
+                    color = CyanAi,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = aiTaskState.label,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Auto-Edit AI (${project.aiLanguage.shortLabel}) · Cut + Color + Subtitle",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
@@ -312,6 +385,110 @@ fun AiToolsPanel(
                     .weight(1f)
                     .testTag("ai_color_director_button"),
             )
+        }
+
+        // Inline status/error feedback directly visible where user tapped
+        when (aiTaskState) {
+            is AiTaskState.Running -> {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = CyanContainer,
+                    border = BorderStroke(1.dp, CyanAi.copy(alpha = 0.55f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            color = CyanAi,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = aiTaskState.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            is AiTaskState.Error -> {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ErrorContainerDark,
+                    border = BorderStroke(1.dp, StatusError.copy(alpha = 0.65f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = StatusError,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = aiTaskState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OnErrorContainerDark,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = onDismissAiBanner) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss error",
+                                tint = OnErrorContainerDark,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            is AiTaskState.Success -> {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ObsidianSurfaceHigh,
+                    border = BorderStroke(1.dp, StatusSuccess.copy(alpha = 0.6f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = StatusSuccess,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = aiTaskState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = onDismissAiBanner) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss status",
+                                tint = InkSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            else -> Unit
         }
 
         // Style recommendation card if ready
@@ -378,6 +555,7 @@ fun AiToolsPanel(
                         shape = RoundedCornerShape(10.dp),
                         color = CyanContainer,
                         border = BorderStroke(1.dp, CyanAi.copy(alpha = 0.45f)),
+                        modifier = Modifier.minimumInteractiveComponentSize(),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -506,8 +684,234 @@ fun AiToolsPanel(
             voiceoverState = voiceoverState,
             onVoiceSelect = onVoiceSelect,
             onGenerateVoiceover = onGenerateVoiceover,
+            onGenerateFreeVoiceover = onGenerateFreeVoiceover,
             onSaveVoiceoverDownloads = onSaveVoiceoverDownloads,
         )
+
+        // Animated Storyboard Shot Studio (100% Free Motion + Comedy SFX + Procedural Cartoons + Photo Picker)
+        if (project.storyboardShots.isNotEmpty()) {
+            CartoonShotStudioCard(
+                project = project,
+                shotImageStates = shotImageStates,
+                onGenerateShotImage = onGenerateShotImage,
+                onGenerateAllShotImages = onGenerateAllShotImages,
+                onAttachShotPhoto = onAttachShotPhoto,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CartoonShotStudioCard(
+    project: VideoProject,
+    shotImageStates: Map<Int, ShotImageGenState>,
+    onGenerateShotImage: (Int) -> Unit,
+    onGenerateAllShotImages: () -> Unit,
+    onAttachShotPhoto: (Int, Uri) -> Unit,
+) {
+    var pendingPhotoShotIndex by remember { mutableStateOf<Int?>(null) }
+    val shotPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri ->
+            val idx = pendingPhotoShotIndex
+            pendingPhotoShotIndex = null
+            if (uri != null && idx != null) {
+                onAttachShotPhoto(idx, uri)
+            }
+        },
+    )
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = ObsidianSurface,
+        border = BorderStroke(1.dp, CyanAi.copy(alpha = 0.4f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Animasi Shot & Kartun Gratis (0 Biaya)",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = StatusSuccess,
+                )
+                Text(
+                    text = "Ilustrasi komik prosedural, gerakan kamera, narator TTS Indonesia & SFX komedi 100% gratis dan bekerja offline di Preview maupun Export MP4.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = InkSecondary,
+                )
+                val isAnyBatchLoading = shotImageStates.values.any { it is ShotImageGenState.Loading }
+                Button(
+                    onClick = onGenerateAllShotImages,
+                    enabled = !isAnyBatchLoading,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = StatusSuccess,
+                        contentColor = ObsidianBg,
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("generate_all_cartoons_button"),
+                ) {
+                    if (isAnyBatchLoading) {
+                        CircularProgressIndicator(
+                            color = ObsidianBg,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Membuat Kartun…", fontWeight = FontWeight.Bold)
+                    } else {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Buat Kartun Semua Shot (Gratis)", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            project.storyboardShots.sortedBy { it.startMs }.forEach { shot ->
+                val motion = remember(shot) { inferShotMotion(shot) }
+                val sfx = remember(shot) { inferShotSfx(shot) }
+                val genState = shotImageStates[shot.index] ?: ShotImageGenState.Idle
+                val shotBitmap by produceState<Bitmap?>(initialValue = null, key1 = shot.imagePath) {
+                    val path = shot.imagePath
+                    value = if (!path.isNullOrBlank()) {
+                        withContext(Dispatchers.IO) {
+                            VideoMediaHelper.decodeSampledBitmapFromFile(path, maxDimension = 180)
+                        }
+                    } else {
+                        null
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ObsidianBg,
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val currentShotBitmap = shotBitmap
+                            if (currentShotBitmap != null) {
+                                Image(
+                                    bitmap = currentShotBitmap.asImageBitmap(),
+                                    contentDescription = shot.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(8.dp)),
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text(
+                                    text = "Shot ${shot.index}: ${shot.title}",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = InkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${motion.label} · SFX: ${sfx.label} · ${formatTimecode(shot.startMs)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CyanAi,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { ComedySfxSynthesizer.playSfxAsync(sfx) },
+                                border = BorderStroke(1.dp, ObsidianBorder),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("test_sfx_shot_${shot.index}"),
+                            ) {
+                                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = CoralPrimary, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Tes ${sfx.label}", style = MaterialTheme.typography.labelSmall, color = InkPrimary)
+                            }
+                            Button(
+                                onClick = { onGenerateShotImage(shot.index) },
+                                enabled = genState !is ShotImageGenState.Loading,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CyanContainer,
+                                    contentColor = CyanAi,
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("generate_shot_image_${shot.index}"),
+                            ) {
+                                if (genState is ShotImageGenState.Loading) {
+                                    CircularProgressIndicator(
+                                        color = CyanAi,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Membuat…", style = MaterialTheme.typography.labelSmall)
+                                } else {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (shotBitmap != null) "Ulang Kartun" else "Kartun Gratis",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    pendingPhotoShotIndex = shot.index
+                                    shotPhotoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                border = BorderStroke(1.dp, ObsidianBorder),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("pick_photo_shot_${shot.index}"),
+                            ) {
+                                Text("Galeri", style = MaterialTheme.typography.labelSmall, color = InkPrimary)
+                            }
+                        }
+
+                        if (genState is ShotImageGenState.Error) {
+                            Text(
+                                text = genState.message,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusError,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -537,6 +941,7 @@ fun CaptionsToolPanel(
                 shape = RoundedCornerShape(8.dp),
                 color = CyanContainer,
                 border = BorderStroke(1.dp, CyanAi.copy(alpha = 0.5f)),
+                modifier = Modifier.minimumInteractiveComponentSize(),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -949,6 +1354,45 @@ fun SpeedAudioToolPanel(
             }
         }
 
+        Text(
+            text = "Preset Kurva Kecepatan (Velocity)",
+            style = MaterialTheme.typography.labelLarge,
+            color = InkSecondary,
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SpeedCurvePreset.entries.forEach { preset ->
+                val selected = kotlin.math.abs(project.playbackSpeed - preset.baseSpeed) < 0.05f
+                Surface(
+                    onClick = { onSpeedChange(preset.baseSpeed) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) CyanContainer else ObsidianBg,
+                    border = BorderStroke(1.dp, if (selected) CyanAi else ObsidianBorder),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("speed_curve_${preset.id.lowercase()}"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = preset.label,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (selected) CyanAi else InkPrimary,
+                        )
+                        Text(
+                            text = preset.subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = InkSecondary,
+                        )
+                    }
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1330,7 +1774,16 @@ private fun ToggleOptionRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = InkPrimary)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = InkPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+            )
             Switch(
                 checked = checked,
                 onCheckedChange = { onToggle() },

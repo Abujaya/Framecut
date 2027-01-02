@@ -1,0 +1,1336 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
+<title>FrameCut 3D Engine Pro</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: #090C18;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    user-select: none;
+    touch-action: none;
+  }
+  #stage {
+    position: relative;
+    width: 100%; height: 100%;
+    overflow: hidden;
+  }
+  #glCanvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  #vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(circle at 50% 45%, rgba(0,0,0,0) 54%, rgba(5,7,16,0.52) 100%);
+    z-index: 2;
+  }
+  #titleOverlay {
+    position: absolute;
+    top: 16%;
+    left: 16px;
+    right: 16px;
+    text-align: center;
+    pointer-events: none;
+    z-index: 4;
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+    transition: opacity 0.35s ease, transform 0.35s ease;
+  }
+  #titleOverlay.visible {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  #titleOverlayText {
+    display: inline-block;
+    padding: 8px 16px;
+    border-radius: 14px;
+    background: rgba(9, 12, 24, 0.72);
+    border: 1px solid rgba(56, 225, 198, 0.55);
+    color: #FFFFFF;
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 0.4px;
+    text-shadow: 0 2px 12px rgba(56, 225, 198, 0.5);
+  }
+  #subtitleBox {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: 18px;
+    text-align: center;
+    pointer-events: none;
+    z-index: 4;
+  }
+  #subtitleText {
+    display: inline-block;
+    max-width: 96%;
+    padding: 9px 15px;
+    border-radius: 14px;
+    background: rgba(9, 12, 24, 0.80);
+    border: 1.5px solid rgba(56, 225, 198, 0.75);
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45);
+    color: #FFFFFF;
+    font-size: 14px;
+    font-weight: 800;
+    line-height: 1.35;
+    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+  }
+  #subtitleText.visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  #hudBadge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(9, 12, 24, 0.74);
+    border: 1px solid rgba(56, 225, 198, 0.4);
+    color: #38E1C6;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    pointer-events: none;
+    z-index: 5;
+  }
+  #hudBadge.recording {
+    opacity: 0;
+  }
+  #fpsBadge {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    padding: 4px 8px;
+    border-radius: 999px;
+    background: rgba(9, 12, 24, 0.68);
+    border: 1px solid rgba(255, 107, 74, 0.45);
+    color: #FF8C70;
+    font-size: 10px;
+    font-weight: 700;
+    pointer-events: none;
+    z-index: 5;
+  }
+  #fpsBadge.recording {
+    opacity: 0;
+  }
+  #progressRail {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: rgba(255,255,255,0.12);
+    z-index: 6;
+    pointer-events: none;
+  }
+  #progressFill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #38E1C6, #FF6B4A);
+  }
+  #loadingMsg {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    align-items: center;
+    justify-content: center;
+    color: #C7D2EC;
+    font-size: 13px;
+    font-weight: 600;
+    background: radial-gradient(circle at 50% 45%, #121B36 0%, #090C18 100%);
+    z-index: 10;
+    padding: 20px;
+    text-align: center;
+  }
+  #loadingMsg.hidden { display: none; }
+  .retryBtn {
+    display: none;
+    padding: 10px 18px;
+    border-radius: 10px;
+    border: 1px solid #38E1C6;
+    background: rgba(56, 225, 198, 0.16);
+    color: #38E1C6;
+    font-weight: 700;
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="glCanvas"></canvas>
+  <div id="vignette"></div>
+  <div id="hudBadge">THREE.JS 3D PRO · GRATIS</div>
+  <div id="fpsBadge">60 FPS</div>
+  <div id="titleOverlay"><span id="titleOverlayText"></span></div>
+  <div id="subtitleBox"><span id="subtitleText"></span></div>
+  <div id="progressRail"><div id="progressFill"></div></div>
+  <div id="loadingMsg">
+    <span id="loadingText">Memuat mesin 3D Three.js Pro…</span>
+    <button id="retryBtn" class="retryBtn">Coba Muat Ulang</button>
+  </div>
+</div>
+
+<script>
+(function() {
+  var THREE_CDNS = [
+    "https://unpkg.com/three@0.160.0/build/three.min.js",
+    "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js",
+    "https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"
+  ];
+
+  function loadThree(idx, onReady, onFail) {
+    if (window.THREE) { onReady(); return; }
+    if (idx >= THREE_CDNS.length) {
+      onFail("Gagal memuat library Three.js dari CDN. Periksa koneksi internet lalu tekan Coba Muat Ulang.");
+      return;
+    }
+    var s = document.createElement("script");
+    s.src = THREE_CDNS[idx];
+    s.async = true;
+    s.onload = function() {
+      if (window.THREE) onReady();
+      else loadThree(idx + 1, onReady, onFail);
+    };
+    s.onerror = function() { loadThree(idx + 1, onReady, onFail); };
+    document.head.appendChild(s);
+  }
+
+  var stage = document.getElementById("stage");
+  var canvas = document.getElementById("glCanvas");
+  var subtitleEl = document.getElementById("subtitleText");
+  var titleOverlayEl = document.getElementById("titleOverlay");
+  var titleOverlayTextEl = document.getElementById("titleOverlayText");
+  var hudBadge = document.getElementById("hudBadge");
+  var fpsBadge = document.getElementById("fpsBadge");
+  var progressFill = document.getElementById("progressFill");
+  var loadingEl = document.getElementById("loadingMsg");
+  var loadingTextEl = document.getElementById("loadingText");
+  var retryBtn = document.getElementById("retryBtn");
+
+  var renderer = null;
+  var scene = null;
+  var camera = null;
+  var currentSpec = null;
+  var envMapTex = null;
+  var glowTexture = null;
+  var softParticleTex = null;
+  var accentLightRef = null;
+  var rimLightRef = null;
+  var animatedEntries = [];
+  var particleSystems = [];
+  var isPlaying = true;
+  var isMuted = false;
+  var simTimeMs = 0;
+  var lastFrameTs = 0;
+  var rafId = null;
+  var pendingSpecJson = null;
+  var lastSubtitleIndex = -1;
+  var lastTimeBroadcastTs = 0;
+  var fpsFrames = 0;
+  var fpsLastTs = 0;
+
+  // Interactive camera orbit + pinch-to-zoom state
+  var userOrbitOffsetX = 0;
+  var userOrbitOffsetY = 0;
+  var userZoomScale = 1.0;
+  var activePointers = {};
+  var dragging = false;
+  var dragStartX = 0;
+  var dragStartY = 0;
+  var lastPinchDist = null;
+  var activeRecorder = null;
+  var isExporting = false;
+
+  // Enhanced Web Audio API synthesizer (chord pad + rhythmic arpeggio + multi-layer SFX)
+  var audioCtx = null;
+  var audioDest = null;
+  var masterGain = null;
+  var ambientTimer = null;
+  var ambientNodes = [];
+  var currentMood = "neon";
+  var arpStep = 0;
+
+  function ensureAudio() {
+    try {
+      if (!audioCtx) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        audioCtx = new AC();
+        audioDest = audioCtx.createMediaStreamDestination();
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = 0.85;
+        masterGain.connect(audioCtx.destination);
+        masterGain.connect(audioDest);
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().catch(function() {});
+      }
+      return audioCtx;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function getMoodScale(mood) {
+    if (mood === "space") return { pad: [65.41, 98.0, 146.83], arp: [261.63, 329.63, 392.0, 493.88, 392.0, 329.63], wave: "sine", tempoMs: 420, cutoff: 460 };
+    if (mood === "comedy") return { pad: [130.81, 164.81, 196.0], arp: [523.25, 659.25, 587.33, 783.99, 659.25, 523.25], wave: "triangle", tempoMs: 260, cutoff: 980 };
+    if (mood === "heroic") return { pad: [82.41, 123.47, 164.81], arp: [246.94, 329.63, 392.0, 493.88, 440.0, 329.63], wave: "sawtooth", tempoMs: 310, cutoff: 640 };
+    if (mood === "calm") return { pad: [110.0, 164.81, 220.0], arp: [329.63, 392.0, 440.0, 523.25], wave: "sine", tempoMs: 560, cutoff: 420 };
+    return { pad: [98.0, 146.83, 196.0], arp: [293.66, 392.0, 440.0, 587.33, 440.0, 349.23], wave: "sawtooth", tempoMs: 280, cutoff: 760 };
+  }
+
+  function startAmbientAudio(mood) {
+    stopAmbientAudio();
+    currentMood = mood || "neon";
+    if (isMuted && !isExporting) return;
+    var ctx = ensureAudio();
+    if (!ctx || !masterGain) return;
+    try {
+      var cfg = getMoodScale(currentMood);
+      var padGain = ctx.createGain();
+      padGain.gain.value = 0.036;
+      var lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = cfg.cutoff;
+      lp.connect(padGain);
+      padGain.connect(masterGain);
+
+      ambientNodes = [padGain, lp];
+      cfg.pad.forEach(function(freq, i) {
+        var osc = ctx.createOscillator();
+        osc.type = i === 0 ? "triangle" : cfg.wave;
+        osc.frequency.value = freq;
+        osc.detune.value = (i - 1) * 5;
+        osc.connect(lp);
+        osc.start();
+        ambientNodes.push(osc);
+      });
+
+      arpStep = 0;
+      ambientTimer = setInterval(function() {
+        if ((isMuted && !isExporting) || !audioCtx || !masterGain) return;
+        try {
+          var now = audioCtx.currentTime;
+          var noteFreq = cfg.arp[arpStep % cfg.arp.length];
+          arpStep++;
+          var osc = audioCtx.createOscillator();
+          var g = audioCtx.createGain();
+          var f = audioCtx.createBiquadFilter();
+          osc.type = currentMood === "neon" || currentMood === "heroic" ? "triangle" : "sine";
+          osc.frequency.setValueAtTime(noteFreq, now);
+          f.type = "lowpass";
+          f.frequency.setValueAtTime(cfg.cutoff * 2.2, now);
+          f.frequency.exponentialRampToValueAtTime(cfg.cutoff * 0.8, now + 0.22);
+          g.gain.setValueAtTime(0.001, now);
+          g.gain.linearRampToValueAtTime(currentMood === "calm" ? 0.022 : 0.038, now + 0.015);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+          osc.connect(f);
+          f.connect(g);
+          g.connect(masterGain);
+          osc.start(now);
+          osc.stop(now + 0.30);
+        } catch (e) {}
+      }, cfg.tempoMs);
+    } catch (e) {}
+  }
+
+  function stopAmbientAudio() {
+    if (ambientTimer) {
+      clearInterval(ambientTimer);
+      ambientTimer = null;
+    }
+    ambientNodes.forEach(function(n) {
+      try { if (typeof n.stop === "function") n.stop(); } catch (e) {}
+      try { if (typeof n.disconnect === "function") n.disconnect(); } catch (e) {}
+    });
+    ambientNodes = [];
+  }
+
+  function createNoiseBuffer(ctx, durSec) {
+    var len = Math.max(1, Math.floor(ctx.sampleRate * durSec));
+    var buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    var data = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    return buf;
+  }
+
+  function playWebSfx(sfxType) {
+    if (isMuted && !isExporting) return;
+    var ctx = ensureAudio();
+    if (!ctx || !masterGain) return;
+    try {
+      var now = ctx.currentTime;
+      var t = (sfxType || "pop").toLowerCase();
+      if (t === "boing") {
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(190, now);
+        osc.frequency.exponentialRampToValueAtTime(540, now + 0.14);
+        osc.frequency.exponentialRampToValueAtTime(220, now + 0.38);
+        gain.gain.setValueAtTime(0.22, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+        osc.connect(gain); gain.connect(masterGain);
+        osc.start(now); osc.stop(now + 0.46);
+      } else if (t === "whoosh") {
+        var src = ctx.createBufferSource();
+        src.buffer = createNoiseBuffer(ctx, 0.36);
+        var bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.Q.value = 2.6;
+        bp.frequency.setValueAtTime(240, now);
+        bp.frequency.exponentialRampToValueAtTime(2200, now + 0.16);
+        bp.frequency.exponentialRampToValueAtTime(260, now + 0.34);
+        var gW = ctx.createGain();
+        gW.gain.setValueAtTime(0.001, now);
+        gW.gain.linearRampToValueAtTime(0.22, now + 0.12);
+        gW.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+        src.connect(bp); bp.connect(gW); gW.connect(masterGain);
+        src.start(now);
+      } else if (t === "drumroll") {
+        for (var h = 0; h < 6; h++) {
+          var ht = now + h * 0.055;
+          var sn = ctx.createBufferSource();
+          sn.buffer = createNoiseBuffer(ctx, 0.05);
+          var gs = ctx.createGain();
+          gs.gain.setValueAtTime(0.08 + h * 0.022, ht);
+          gs.gain.exponentialRampToValueAtTime(0.001, ht + 0.05);
+          sn.connect(gs); gs.connect(masterGain);
+          sn.start(ht);
+        }
+      } else if (t === "rimshot") {
+        var o1 = ctx.createOscillator(), g1 = ctx.createGain();
+        o1.type = "sine";
+        o1.frequency.setValueAtTime(150, now);
+        o1.frequency.exponentialRampToValueAtTime(60, now + 0.12);
+        g1.gain.setValueAtTime(0.24, now);
+        g1.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+        o1.connect(g1); g1.connect(masterGain);
+        o1.start(now); o1.stop(now + 0.15);
+        var cym = ctx.createBufferSource();
+        cym.buffer = createNoiseBuffer(ctx, 0.42);
+        var hp = ctx.createBiquadFilter();
+        hp.type = "highpass"; hp.frequency.value = 3800;
+        var gc = ctx.createGain();
+        gc.gain.setValueAtTime(0.18, now + 0.16);
+        gc.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
+        cym.connect(hp); hp.connect(gc); gc.connect(masterGain);
+        cym.start(now + 0.16);
+      } else if (t === "laugh") {
+        [0, 0.11, 0.22, 0.33].forEach(function(off, idx) {
+          var oL = ctx.createOscillator(), gL = ctx.createGain();
+          oL.type = "triangle";
+          oL.frequency.setValueAtTime(440 - idx * 28, now + off);
+          gL.gain.setValueAtTime(0.15, now + off);
+          gL.gain.exponentialRampToValueAtTime(0.001, now + off + 0.09);
+          oL.connect(gL); gL.connect(masterGain);
+          oL.start(now + off); oL.stop(now + off + 0.10);
+        });
+      } else {
+        var oP = ctx.createOscillator(), gP = ctx.createGain();
+        oP.type = "sine";
+        oP.frequency.setValueAtTime(760, now);
+        oP.frequency.exponentialRampToValueAtTime(190, now + 0.13);
+        gP.gain.setValueAtTime(0.20, now);
+        gP.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+        oP.connect(gP); gP.connect(masterGain);
+        oP.start(now); oP.stop(now + 0.17);
+      }
+    } catch (e) {}
+  }
+
+  function bridgeCall(method, arg) {
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge[method] === "function") {
+        window.AndroidBridge[method](arg);
+      }
+    } catch (e) {}
+  }
+
+  function parseColor(hex, fallback) {
+    try {
+      return new THREE.Color(hex || fallback || "#FFFFFF");
+    } catch (e) {
+      return new THREE.Color(fallback || "#FFFFFF");
+    }
+  }
+
+  // Soft radial glow sprite texture (gives realistic Bloom glow with 0 extra cost!)
+  function getGlowTexture() {
+    if (glowTexture) return glowTexture;
+    var c = document.createElement("canvas");
+    c.width = 128; c.height = 128;
+    var g = c.getContext("2d");
+    var grad = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+    grad.addColorStop(0.0, "rgba(255,255,255,0.95)");
+    grad.addColorStop(0.28, "rgba(255,255,255,0.45)");
+    grad.addColorStop(0.65, "rgba(255,255,255,0.10)");
+    grad.addColorStop(1.0, "rgba(255,255,255,0.0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+    glowTexture = new THREE.CanvasTexture(c);
+    return glowTexture;
+  }
+
+  function getSoftParticleTexture() {
+    if (softParticleTex) return softParticleTex;
+    var c = document.createElement("canvas");
+    c.width = 64; c.height = 64;
+    var g = c.getContext("2d");
+    var grad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+    grad.addColorStop(0.0, "rgba(255,255,255,1.0)");
+    grad.addColorStop(0.45, "rgba(255,255,255,0.65)");
+    grad.addColorStop(1.0, "rgba(255,255,255,0.0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    softParticleTex = new THREE.CanvasTexture(c);
+    return softParticleTex;
+  }
+
+  // Procedural studio reflection map so metallic rockets/robots shine brightly!
+  function buildProceduralEnvMap(topHex, midHex, botHex, accentHex) {
+    if (!renderer || typeof THREE.PMREMGenerator !== "function") return null;
+    try {
+      var envScene = new THREE.Scene();
+      var domeGeo = new THREE.SphereGeometry(20, 24, 16);
+      var c = document.createElement("canvas");
+      c.width = 256; c.height = 128;
+      var ctx = c.getContext("2d");
+      var grad = ctx.createLinearGradient(0, 0, 0, 128);
+      grad.addColorStop(0.0, topHex || "#182952");
+      grad.addColorStop(0.48, midHex || "#0D1630");
+      grad.addColorStop(1.0, botHex || "#080B14");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 256, 128);
+      // Bright studio light strips for crisp specular highlights on metal
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(36, 18, 60, 12);
+      ctx.fillStyle = accentHex || "#38E1C6";
+      ctx.fillRect(156, 36, 72, 14);
+      ctx.fillStyle = "#FF6B4A";
+      ctx.fillRect(20, 72, 55, 8);
+      var domeTex = new THREE.CanvasTexture(c);
+      var dome = new THREE.Mesh(domeGeo, new THREE.MeshBasicMaterial({ map: domeTex, side: THREE.BackSide }));
+      envScene.add(dome);
+      var pmrem = new THREE.PMREMGenerator(renderer);
+      var rt = pmrem.fromScene(envScene, 0.04);
+      pmrem.dispose();
+      domeTex.dispose();
+      return rt.texture;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function createGeometry(shape) {
+    switch ((shape || "box").toLowerCase()) {
+      case "sphere": return new THREE.SphereGeometry(0.65, 32, 24);
+      case "cylinder": return new THREE.CylinderGeometry(0.45, 0.45, 1.2, 28);
+      case "cone": return new THREE.ConeGeometry(0.55, 1.2, 28);
+      case "torus": return new THREE.TorusGeometry(0.75, 0.18, 18, 44);
+      case "octahedron": return new THREE.OctahedronGeometry(0.7, 0);
+      case "icosahedron": return new THREE.IcosahedronGeometry(0.68, 0);
+      case "dodecahedron": return new THREE.DodecahedronGeometry(0.68, 0);
+      case "ring": return new THREE.TorusGeometry(0.92, 0.065, 12, 56);
+      case "capsule":
+        if (typeof THREE.CapsuleGeometry === "function") {
+          return new THREE.CapsuleGeometry(0.38, 0.65, 10, 22);
+        }
+        return new THREE.CylinderGeometry(0.38, 0.38, 1.25, 22);
+      case "plane": return new THREE.PlaneGeometry(2.0, 2.0);
+      default: return new THREE.BoxGeometry(1.0, 1.0, 1.0);
+    }
+  }
+
+  function initRenderer() {
+    if (renderer) return;
+    renderer = new THREE.WebGLRenderer({
+      canvas: canvas,
+      antialias: true,
+      alpha: false,
+      preserveDrawingBuffer: true,
+      powerPreference: "high-performance"
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.22;
+
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(52, 1, 0.1, 240);
+
+    resizeRenderer();
+    window.addEventListener("resize", resizeRenderer);
+
+    stage.addEventListener("pointerdown", function(e) {
+      activePointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      var keys = Object.keys(activePointers);
+      if (keys.length === 1) {
+        dragging = true;
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+      } else if (keys.length === 2) {
+        dragging = false;
+        var p1 = activePointers[keys[0]], p2 = activePointers[keys[1]];
+        lastPinchDist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+      }
+    });
+    stage.addEventListener("pointermove", function(e) {
+      if (!activePointers[e.pointerId]) return;
+      activePointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      var keys = Object.keys(activePointers);
+      if (keys.length === 2) {
+        var p1 = activePointers[keys[0]], p2 = activePointers[keys[1]];
+        var dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+        if (lastPinchDist != null && dist > 10) {
+          userZoomScale = Math.max(0.55, Math.min(1.85, userZoomScale * (lastPinchDist / dist)));
+        }
+        lastPinchDist = dist;
+      } else if (dragging && keys.length === 1) {
+        userOrbitOffsetX += (e.clientX - dragStartX) * 0.009;
+        userOrbitOffsetY = Math.max(-2.6, Math.min(4.8, userOrbitOffsetY + (e.clientY - dragStartY) * 0.02));
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+      }
+    });
+    function releasePtr(e) {
+      delete activePointers[e.pointerId];
+      if (Object.keys(activePointers).length < 2) lastPinchDist = null;
+      if (Object.keys(activePointers).length === 0) dragging = false;
+    }
+    window.addEventListener("pointerup", releasePtr);
+    window.addEventListener("pointercancel", releasePtr);
+  }
+
+  function resizeRenderer() {
+    if (!renderer || !camera) return;
+    var w = Math.max(stage.clientWidth || 360, 120);
+    var h = Math.max(stage.clientHeight || 360, 120);
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+
+  function clearScene() {
+    if (!scene) return;
+    while (scene.children.length > 0) {
+      var child = scene.children[0];
+      scene.remove(child);
+    }
+    animatedEntries = [];
+    particleSystems = [];
+    accentLightRef = null;
+    rimLightRef = null;
+  }
+
+  function buildParticles(pSpec) {
+    var count = Math.max(30, Math.min(450, pSpec.count || 160));
+    var geom = new THREE.BufferGeometry();
+    var pos = new Float32Array(count * 3);
+    var vel = new Float32Array(count * 3);
+    var seeds = new Float32Array(count);
+    var type = (pSpec.type || "stars").toLowerCase();
+    var ox = pSpec.originX || 0;
+    var oy = pSpec.originY || 0;
+    var oz = pSpec.originZ || 0;
+
+    for (var i = 0; i < count; i++) {
+      seeds[i] = Math.random();
+      if (type === "stars") {
+        var r = 18 + Math.random() * 34;
+        var th = Math.random() * Math.PI * 2;
+        var ph = Math.acos(2 * Math.random() - 1);
+        pos[i * 3] = r * Math.sin(ph) * Math.cos(th);
+        pos[i * 3 + 1] = Math.abs(r * Math.cos(ph)) - 2;
+        pos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
+      } else if (type === "fire" || type === "smoke") {
+        pos[i * 3] = ox + (Math.random() - 0.5) * 0.9;
+        pos[i * 3 + 1] = oy - Math.random() * 3.5;
+        pos[i * 3 + 2] = oz + (Math.random() - 0.5) * 0.9;
+        vel[i * 3] = (Math.random() - 0.5) * 0.5;
+        vel[i * 3 + 1] = -(2.5 + Math.random() * 4.5);
+        vel[i * 3 + 2] = (Math.random() - 0.5) * 0.5;
+      } else if (type === "neon_rain") {
+        pos[i * 3] = ox + (Math.random() - 0.5) * 24;
+        pos[i * 3 + 1] = Math.random() * 18;
+        pos[i * 3 + 2] = oz + (Math.random() - 0.5) * 24;
+        vel[i * 3 + 1] = -(6 + Math.random() * 5);
+      } else if (type === "confetti") {
+        pos[i * 3] = ox + (Math.random() - 0.5) * 14;
+        pos[i * 3 + 1] = Math.random() * 12;
+        pos[i * 3 + 2] = oz + (Math.random() - 0.5) * 14;
+        vel[i * 3 + 1] = -(1.4 + Math.random() * 2.0);
+      } else {
+        pos[i * 3] = ox + (Math.random() - 0.5) * 9;
+        pos[i * 3 + 1] = oy + Math.random() * 7;
+        pos[i * 3 + 2] = oz + (Math.random() - 0.5) * 9;
+        vel[i * 3 + 1] = 0.8 + Math.random() * 1.4;
+      }
+    }
+
+    geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    var mat = new THREE.PointsMaterial({
+      map: getSoftParticleTexture(),
+      color: parseColor(pSpec.colorHex, type === "stars" ? "#FFFFFF" : "#FF9B38"),
+      size: type === "fire" ? 0.62 : (type === "smoke" ? 0.96 : (type === "confetti" ? 0.38 : (type === "stars" ? 0.34 : 0.28))),
+      transparent: true,
+      opacity: type === "smoke" ? 0.38 : 0.92,
+      depthWrite: false,
+      blending: type === "smoke" ? THREE.NormalBlending : THREE.AdditiveBlending,
+      sizeAttenuation: true
+    });
+    var points = new THREE.Points(geom, mat);
+    scene.add(points);
+    particleSystems.push({
+      points: points,
+      basePositions: pos,
+      velocities: vel,
+      seeds: seeds,
+      type: type,
+      speed: pSpec.speed || 1.0,
+      originX: ox,
+      originY: oy,
+      originZ: oz
+    });
+  }
+
+  function applyScene(spec) {
+    initRenderer();
+    clearScene();
+    currentSpec = spec;
+    simTimeMs = 0;
+    lastSubtitleIndex = -1;
+    userOrbitOffsetX = 0;
+    userOrbitOffsetY = 0;
+    userZoomScale = 1.0;
+
+    var bgHex = spec.backgroundColorHex || "#090C18";
+    var fogHex = spec.fogColorHex || bgHex;
+    var accentHex = spec.accentLightColorHex || "#38E1C6";
+    var bgCol = parseColor(bgHex, "#090C18");
+    scene.background = bgCol;
+    scene.fog = new THREE.FogExp2(parseColor(fogHex, bgHex), Math.max(0, Math.min(0.085, spec.fogDensity || 0.020)));
+
+    // Procedural sky gradient dome for rich depth behind 3D objects
+    var skyCanvas = document.createElement("canvas");
+    skyCanvas.width = 64; skyCanvas.height = 256;
+    var sctx = skyCanvas.getContext("2d");
+    var sgrad = sctx.createLinearGradient(0, 0, 0, 256);
+    sgrad.addColorStop(0.0, bgHex);
+    sgrad.addColorStop(0.55, fogHex);
+    sgrad.addColorStop(1.0, "#050712");
+    sctx.fillStyle = sgrad;
+    sctx.fillRect(0, 0, 64, 256);
+    var skyTex = new THREE.CanvasTexture(skyCanvas);
+    var skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(95, 24, 16),
+      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false })
+    );
+    scene.add(skyDome);
+
+    // Metallic studio reflections
+    if (envMapTex && typeof envMapTex.dispose === "function") envMapTex.dispose();
+    envMapTex = buildProceduralEnvMap(bgHex, fogHex, "#060812", accentHex);
+    scene.environment = envMapTex;
+
+    // 3-Point Studio Lighting Rig
+    var hemi = new THREE.HemisphereLight(parseColor(spec.ambientLightColorHex, "#9CB4FF"), parseColor(spec.groundColorHex, "#11162B"), Math.max(0.45, spec.ambientIntensity || 0.85));
+    scene.add(hemi);
+
+    var keyLight = new THREE.DirectionalLight(parseColor(spec.keyLightColorHex, "#FFFFFF"), Math.max(0.8, spec.keyLightIntensity || 2.2));
+    keyLight.position.set(spec.keyLightX || 8, Math.max(4, spec.keyLightY || 14), spec.keyLightZ || 9);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.width = 1024;
+    keyLight.shadow.mapSize.height = 1024;
+    keyLight.shadow.camera.near = 1;
+    keyLight.shadow.camera.far = 48;
+    var d = 15;
+    keyLight.shadow.camera.left = -d;
+    keyLight.shadow.camera.right = d;
+    keyLight.shadow.camera.top = d;
+    keyLight.shadow.camera.bottom = -d;
+    keyLight.shadow.bias = -0.0005;
+    scene.add(keyLight);
+
+    var accentLight = new THREE.PointLight(parseColor(accentHex, "#38E1C6"), Math.max(0.8, spec.accentLightIntensity || 1.9), 44, 1.35);
+    accentLight.position.set(spec.accentLightX || -7, spec.accentLightY || 5, spec.accentLightZ || -6);
+    scene.add(accentLight);
+    accentLightRef = accentLight;
+
+    var rimLight = new THREE.DirectionalLight(parseColor(accentHex, "#38E1C6"), 0.85);
+    rimLight.position.set(-10, 6, -12);
+    scene.add(rimLight);
+    rimLightRef = rimLight;
+
+    if (spec.groundVisible !== false) {
+      var groundGeo = new THREE.CircleGeometry(42, 64);
+      var groundMat = new THREE.MeshStandardMaterial({
+        color: parseColor(spec.groundColorHex, "#11162B"),
+        roughness: 0.48,
+        metalness: 0.42
+      });
+      var ground = new THREE.Mesh(groundGeo, groundMat);
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.y = -0.01;
+      ground.receiveShadow = true;
+      scene.add(ground);
+
+      var grid = new THREE.GridHelper(34, 34, parseColor(accentHex, "#38E1C6"), parseColor(spec.groundGridColorHex, "#274060"));
+      grid.position.y = 0.01;
+      if (grid.material) {
+        grid.material.transparent = true;
+        grid.material.opacity = 0.46;
+      }
+      scene.add(grid);
+    }
+
+    var nodeMap = {};
+    var objects = spec.objects || [];
+    objects.forEach(function(o, idx) {
+      var geom = createGeometry(o.shape);
+      var emInt = Math.max(0, Math.min(2.6, o.emissiveIntensity || 0));
+      var mat = new THREE.MeshStandardMaterial({
+        color: parseColor(o.colorHex, "#38E1C6"),
+        emissive: parseColor(o.emissiveHex, "#000000"),
+        emissiveIntensity: emInt,
+        metalness: Math.max(0, Math.min(1, o.metalness != null ? o.metalness : 0.45)),
+        roughness: Math.max(0.06, Math.min(1, o.roughness != null ? o.roughness : 0.35)),
+        transparent: (o.opacity != null && o.opacity < 0.99),
+        opacity: o.opacity != null ? o.opacity : 1.0,
+        side: o.shape === "plane" ? THREE.DoubleSide : THREE.FrontSide
+      });
+      var mesh = new THREE.Mesh(geom, mat);
+      mesh.castShadow = emInt < 1.2;
+      mesh.receiveShadow = true;
+      mesh.scale.set(o.scaleX || 1, o.scaleY || 1, o.scaleZ || 1);
+      mesh.position.set(o.x || 0, o.y || 0, o.z || 0);
+      mesh.rotation.set(
+        THREE.MathUtils.degToRad(o.rotX || 0),
+        THREE.MathUtils.degToRad(o.rotY || 0),
+        THREE.MathUtils.degToRad(o.rotZ || 0)
+      );
+
+      // Add fake volumetric Bloom glow halo on strongly emissive objects (0 cost!)
+      if (emInt >= 0.75) {
+        var glowMat = new THREE.SpriteMaterial({
+          map: getGlowTexture(),
+          color: parseColor(o.emissiveHex, o.colorHex),
+          transparent: true,
+          opacity: Math.min(0.68, 0.25 + emInt * 0.2),
+          depthWrite: false,
+          blending: THREE.AdditiveBlending
+        });
+        var glow = new THREE.Sprite(glowMat);
+        glow.scale.set(2.8, 2.8, 1);
+        mesh.add(glow);
+      }
+
+      var key = (o.name || ("obj_" + idx)).toLowerCase();
+      nodeMap[key] = { mesh: mesh, spec: o };
+    });
+
+    objects.forEach(function(o, idx) {
+      var key = (o.name || ("obj_" + idx)).toLowerCase();
+      var entry = nodeMap[key];
+      var parentKey = o.parentName ? o.parentName.toLowerCase() : null;
+      if (parentKey && nodeMap[parentKey] && parentKey !== key) {
+        nodeMap[parentKey].mesh.add(entry.mesh);
+      } else {
+        scene.add(entry.mesh);
+      }
+      animatedEntries.push({
+        mesh: entry.mesh,
+        spec: o,
+        basePos: entry.mesh.position.clone(),
+        baseRot: entry.mesh.rotation.clone(),
+        baseScale: entry.mesh.scale.clone(),
+        phase: idx * 0.85
+      });
+    });
+
+    (spec.particles || []).forEach(buildParticles);
+
+    var camCfg = spec.camera || {};
+    camera.fov = camCfg.fov || 52;
+    camera.updateProjectionMatrix();
+
+    titleOverlayTextEl.textContent = spec.title || "FrameCut 3D";
+    hudBadge.textContent = "THREE.JS PRO · " + (camCfg.mode || "ORBIT").toUpperCase();
+    loadingEl.classList.add("hidden");
+
+    if (isPlaying) {
+      startAmbientAudio(spec.soundMood || "neon");
+    }
+    updateAtTime(0, false);
+    bridgeCall("onSceneReady", spec.title || "3D Ready");
+  }
+
+  function updateAtTime(timeMs, triggerAudio) {
+    if (!scene || !camera || !currentSpec) return;
+    var dur = Math.max(4000, currentSpec.durationMs || 15000);
+    var t = Math.max(0, timeMs) / 1000.0;
+    var wrappedMs = Math.max(0, timeMs) % dur;
+    var p = Math.min(1, Math.max(0, wrappedMs / dur));
+
+    if (progressFill) {
+      progressFill.style.width = (p * 100).toFixed(1) + "%";
+    }
+
+    // Subtle pulsing studio accent light
+    if (accentLightRef) {
+      var baseInt = Math.max(0.8, currentSpec.accentLightIntensity || 1.9);
+      accentLightRef.intensity = baseInt * (0.85 + 0.25 * Math.sin(t * 2.8));
+    }
+
+    // Opening title intro pill (0s..2.2s)
+    if (wrappedMs < 2200) {
+      titleOverlayEl.classList.add("visible");
+    } else {
+      titleOverlayEl.classList.remove("visible");
+    }
+
+    for (var i = 0; i < animatedEntries.length; i++) {
+      var e = animatedEntries[i];
+      var m = (e.spec.motionType || "none").toLowerCase();
+      var spd = e.spec.motionSpeed != null ? e.spec.motionSpeed : 1.0;
+      var amp = e.spec.motionAmp != null ? e.spec.motionAmp : 0.4;
+      var mesh = e.mesh;
+      mesh.position.copy(e.basePos);
+      mesh.rotation.copy(e.baseRot);
+      mesh.scale.copy(e.baseScale);
+
+      if (m === "spin") {
+        mesh.rotation.y += t * spd * 1.45;
+      } else if (m === "float") {
+        mesh.position.y += Math.sin(t * spd * 2.1 + e.phase) * amp;
+        mesh.rotation.y += Math.sin(t * spd * 0.8 + e.phase) * 0.20;
+      } else if (m === "bounce") {
+        mesh.position.y += Math.abs(Math.sin(t * spd * 3.4 + e.phase)) * Math.max(0.4, amp * 1.8);
+        var sq = 1.0 + Math.cos(t * spd * 6.8 + e.phase * 2.0) * 0.06;
+        mesh.scale.set(e.baseScale.x / Math.sqrt(sq), e.baseScale.y * sq, e.baseScale.z / Math.sqrt(sq));
+      } else if (m === "orbit") {
+        var r = Math.max(1.2, Math.hypot(e.basePos.x, e.basePos.z));
+        var a0 = Math.atan2(e.basePos.z, e.basePos.x);
+        var a = a0 + t * spd * 0.85;
+        mesh.position.x = Math.cos(a) * r;
+        mesh.position.z = Math.sin(a) * r;
+        mesh.rotation.y = -a;
+      } else if (m === "launch_up") {
+        var lift = Math.pow(p, 1.45) * (6.8 + amp * 2.4);
+        mesh.position.y += lift;
+        mesh.position.x += Math.sin(t * 28.0) * 0.045;
+        mesh.position.z += Math.cos(t * 24.0) * 0.045;
+      } else if (m === "dance") {
+        mesh.position.y += Math.abs(Math.sin(t * spd * 5.2 + e.phase)) * (0.28 + amp * 0.35);
+        mesh.rotation.z += Math.sin(t * spd * 5.2 + e.phase) * 0.26;
+        mesh.rotation.y += Math.sin(t * spd * 2.6) * 0.48;
+      } else if (m === "pulse") {
+        var s = 1.0 + Math.sin(t * spd * 4.5 + e.phase) * (0.14 + amp * 0.14);
+        mesh.scale.set(e.baseScale.x * s, e.baseScale.y * s, e.baseScale.z * s);
+      } else if (m === "sway") {
+        mesh.rotation.z += Math.sin(t * spd * 2.4 + e.phase) * (0.24 + amp * 0.18);
+      }
+    }
+
+    for (var j = 0; j < particleSystems.length; j++) {
+      var ps = particleSystems[j];
+      var posAttr = ps.points.geometry.getAttribute("position");
+      var arr = posAttr.array;
+      var count = posAttr.count;
+      var spdP = ps.speed;
+      if (ps.type === "stars") {
+        ps.points.rotation.y = t * 0.03 * spdP;
+      } else if (ps.type === "fire" || ps.type === "smoke") {
+        for (var k = 0; k < count; k++) {
+          var life = ((t * spdP * 1.5 + ps.seeds[k]) % 1.0);
+          var spread = ps.type === "smoke" ? (0.4 + life * 2.1) : (0.14 + life * 0.85);
+          var ang = ps.seeds[k] * Math.PI * 2 + k;
+          arr[k * 3] = ps.originX + Math.cos(ang) * spread;
+          arr[k * 3 + 1] = ps.originY - life * (ps.type === "smoke" ? 5.8 : 4.2);
+          arr[k * 3 + 2] = ps.originZ + Math.sin(ang) * spread;
+        }
+        posAttr.needsUpdate = true;
+      } else if (ps.type === "neon_rain" || ps.type === "confetti") {
+        for (var mIdx = 0; mIdx < count; mIdx++) {
+          var fall = ((t * spdP * (ps.type === "confetti" ? 0.35 : 0.95) + ps.seeds[mIdx]) % 1.0);
+          arr[mIdx * 3 + 1] = 14 - fall * 15;
+          if (ps.type === "confetti") {
+            arr[mIdx * 3] = ps.basePositions[mIdx * 3] + Math.sin(t * 2.5 + ps.seeds[mIdx] * 6.28) * 0.65;
+          }
+        }
+        posAttr.needsUpdate = true;
+      } else {
+        ps.points.rotation.y = t * 0.2 * spdP;
+        for (var sIdx = 0; sIdx < count; sIdx++) {
+          var liftP = ((t * spdP * 0.35 + ps.seeds[sIdx]) % 1.0);
+          arr[sIdx * 3 + 1] = ps.originY + liftP * 7;
+        }
+        posAttr.needsUpdate = true;
+      }
+    }
+
+    var cam = currentSpec.camera || {};
+    var mode = (cam.mode || "orbit").toLowerCase();
+    var rStart = (cam.startRadius || 11) * userZoomScale;
+    var rEnd = (cam.endRadius || 7.5) * userZoomScale;
+    var camH = (cam.height || 4.2) + userOrbitOffsetY;
+    var camSpd = cam.speed || 0.65;
+    var lookY = cam.lookAtY != null ? cam.lookAtY : 1.5;
+    var cx = 0, cy = camH, cz = rStart;
+
+    if (mode === "zoom_in") {
+      var rZoom = rStart + (rEnd - rStart) * p;
+      var angZ = t * 0.26 * camSpd + userOrbitOffsetX;
+      cx = Math.sin(angZ) * rZoom;
+      cz = Math.cos(angZ) * rZoom;
+      cy = camH * (1 - p * 0.22);
+    } else if (mode === "tracking") {
+      var angT = Math.sin(t * 0.45 * camSpd) * 0.9 + userOrbitOffsetX;
+      var rTrack = (rStart + rEnd) * 0.5;
+      cx = Math.sin(angT) * rTrack;
+      cz = Math.cos(angT) * rTrack;
+      cy = camH + Math.pow(p, 1.35) * 4.2;
+      lookY = lookY + Math.pow(p, 1.35) * 3.6;
+    } else if (mode === "flyby") {
+      cx = -rStart * 0.85 + p * (rStart * 1.7);
+      cz = rEnd + Math.sin(p * Math.PI) * 2.4;
+      cy = camH + Math.sin(p * Math.PI) * 1.9;
+    } else if (mode === "shake_zoom") {
+      var rShake = rStart + (rEnd - rStart) * Math.min(1, p * 1.45);
+      var shake = Math.sin(t * 36) * 0.18 * (1 - p * 0.45);
+      cx = Math.sin(t * 0.4 * camSpd + userOrbitOffsetX) * rShake + shake;
+      cz = Math.cos(t * 0.4 * camSpd + userOrbitOffsetX) * rShake;
+      cy = camH + Math.cos(t * 31) * 0.13;
+    } else {
+      var angO = t * 0.58 * camSpd + userOrbitOffsetX;
+      var rOrbit = rStart + (rEnd - rStart) * (0.5 - 0.5 * Math.cos(p * Math.PI * 2));
+      cx = Math.sin(angO) * rOrbit;
+      cz = Math.cos(angO) * rOrbit;
+      cy = camH + Math.sin(t * 0.65) * 0.65;
+    }
+    camera.position.set(cx, Math.max(0.7, cy), cz);
+    camera.lookAt(0, lookY, 0);
+
+    var subs = currentSpec.subtitles || [];
+    var activeSubIdx = -1;
+    for (var s = 0; s < subs.length; s++) {
+      if (wrappedMs >= subs[s].startMs && wrappedMs <= subs[s].endMs) {
+        activeSubIdx = s;
+        break;
+      }
+    }
+    if (activeSubIdx >= 0) {
+      var sub = subs[activeSubIdx];
+      subtitleEl.textContent = sub.text;
+      subtitleEl.classList.add("visible");
+      if (triggerAudio && activeSubIdx !== lastSubtitleIndex) {
+        lastSubtitleIndex = activeSubIdx;
+        playWebSfx(sub.sfx || "pop");
+        bridgeCall("onSubtitleCue", JSON.stringify({ index: activeSubIdx, text: sub.text, sfx: sub.sfx || "pop" }));
+      }
+    } else {
+      subtitleEl.textContent = "";
+      subtitleEl.classList.remove("visible");
+      if (triggerAudio && lastSubtitleIndex !== -1 && wrappedMs < 300) {
+        lastSubtitleIndex = -1;
+      }
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  function animate(ts) {
+    rafId = requestAnimationFrame(animate);
+    if (!lastFrameTs) lastFrameTs = ts;
+    var dt = Math.min(80, ts - lastFrameTs);
+    lastFrameTs = ts;
+
+    fpsFrames++;
+    if (!fpsLastTs) fpsLastTs = ts;
+    if (ts - fpsLastTs >= 800) {
+      var fps = Math.min(60, Math.round((fpsFrames * 1000) / (ts - fpsLastTs)));
+      if (fpsBadge) fpsBadge.textContent = fps + " FPS";
+      fpsFrames = 0;
+      fpsLastTs = ts;
+    }
+
+    if (isPlaying && !isExporting && currentSpec) {
+      var dur = Math.max(4000, currentSpec.durationMs || 15000);
+      simTimeMs = (simTimeMs + dt) % dur;
+      if (simTimeMs < dt) {
+        lastSubtitleIndex = -1;
+      }
+      updateAtTime(simTimeMs, true);
+      if (ts - lastTimeBroadcastTs >= 180) {
+        lastTimeBroadcastTs = ts;
+        bridgeCall("onTimeUpdate", String(Math.round(simTimeMs)));
+      }
+    } else if (currentSpec && !isExporting) {
+      updateAtTime(simTimeMs, false);
+    }
+  }
+
+  function setRecordingChrome(flag) {
+    if (flag) {
+      hudBadge.classList.add("recording");
+      fpsBadge.classList.add("recording");
+      progressFill.parentElement.style.opacity = "0";
+    } else {
+      hudBadge.classList.remove("recording");
+      fpsBadge.classList.remove("recording");
+      progressFill.parentElement.style.opacity = "1";
+    }
+  }
+
+  window.loadSceneSpec = function(jsonStr) {
+    pendingSpecJson = jsonStr;
+    if (!window.THREE) return;
+    try {
+      var spec = typeof jsonStr === "string" ? JSON.parse(jsonStr) : jsonStr;
+      applyScene(spec);
+    } catch (e) {
+      loadingTextEl.textContent = "Error parsing JSON 3D: " + e.message;
+      loadingEl.classList.remove("hidden");
+      bridgeCall("onSceneError", "Error parsing JSON 3D: " + e.message);
+    }
+  };
+
+  window.setPlaying = function(flag) {
+    isPlaying = !!flag;
+    if (isPlaying && currentSpec) {
+      startAmbientAudio(currentSpec.soundMood || "neon");
+    } else {
+      stopAmbientAudio();
+    }
+  };
+
+  window.restartScene = function() {
+    simTimeMs = 0;
+    lastSubtitleIndex = -1;
+    updateAtTime(0, isPlaying);
+    bridgeCall("onTimeUpdate", "0");
+  };
+
+  window.seekToTime = function(ms) {
+    if (!currentSpec) return;
+    var dur = Math.max(4000, currentSpec.durationMs || 15000);
+    simTimeMs = Math.max(0, Math.min(dur - 16, ms || 0));
+    lastSubtitleIndex = -1;
+    updateAtTime(simTimeMs, false);
+  };
+
+  window.setCameraMode = function(mode) {
+    if (!currentSpec) return;
+    if (!currentSpec.camera) currentSpec.camera = {};
+    currentSpec.camera.mode = mode || "orbit";
+    hudBadge.textContent = "THREE.JS PRO · " + currentSpec.camera.mode.toUpperCase();
+    updateAtTime(simTimeMs, false);
+  };
+
+  window.setSoundMood = function(mood) {
+    if (!currentSpec) return;
+    currentSpec.soundMood = mood || "neon";
+    if (isPlaying && !isMuted) {
+      startAmbientAudio(currentSpec.soundMood);
+    }
+  };
+
+  window.setMuted = function(flag) {
+    isMuted = !!flag;
+    if (isMuted) stopAmbientAudio();
+    else if (isPlaying && currentSpec) startAmbientAudio(currentSpec.soundMood || "neon");
+  };
+
+  window.renderFrameAtTime = function(timeMs) {
+    if (!renderer || !currentSpec) return "";
+    isExporting = true;
+    setRecordingChrome(true);
+    updateAtTime(timeMs, false);
+    var url = "";
+    try {
+      url = canvas.toDataURL("image/jpeg", 0.92);
+    } catch (e) {
+      url = "";
+    }
+    return url;
+  };
+
+  window.endDeterministicExport = function() {
+    isExporting = false;
+    lastFrameTs = 0;
+    setRecordingChrome(false);
+  };
+
+  window.startMediaRecorderExport = function(bitrateBps) {
+    if (!renderer || !currentSpec) {
+      bridgeCall("onExportError", "Adegan 3D belum siap.");
+      return false;
+    }
+    if (typeof MediaRecorder === "undefined" || typeof canvas.captureStream !== "function") {
+      bridgeCall("onExportError", "MediaRecorder API tidak didukung di WebView perangkat ini. Gunakan Export MP4 Universal.");
+      return false;
+    }
+    try {
+      isExporting = true;
+      setRecordingChrome(true);
+      var targetBitrate = bitrateBps || 8000000;
+      var dur = Math.max(4000, currentSpec.durationMs || 15000);
+      var canvasStream = canvas.captureStream(30);
+      var tracks = canvasStream.getVideoTracks().slice();
+
+      var ctx = ensureAudio();
+      if (ctx && audioDest) {
+        startAmbientAudio(currentSpec.soundMood || "neon");
+        var aTracks = audioDest.stream.getAudioTracks();
+        for (var i = 0; i < aTracks.length; i++) tracks.push(aTracks[i]);
+      }
+      var combined = new MediaStream(tracks);
+      var candidates = [
+        "video/webm;codecs=vp9,opus",
+        "video/webm;codecs=vp8,opus",
+        "video/webm;codecs=vp9",
+        "video/webm;codecs=vp8",
+        "video/webm"
+      ];
+      var chosenMime = "";
+      for (var c = 0; c < candidates.length; c++) {
+        if (MediaRecorder.isTypeSupported(candidates[c])) {
+          chosenMime = candidates[c];
+          break;
+        }
+      }
+      var options = { videoBitsPerSecond: targetBitrate };
+      if (chosenMime) options.mimeType = chosenMime;
+      var recorder = new MediaRecorder(combined, options);
+      activeRecorder = recorder;
+
+      var pendingChunkReads = 0;
+      var stopFired = false;
+      var doneNotified = false;
+      function finishExportDone() {
+        if (doneNotified) return;
+        doneNotified = true;
+        bridgeCall("onExportDone", chosenMime || "video/webm");
+      }
+
+      recorder.ondataavailable = function(ev) {
+        if (ev.data && ev.data.size > 0) {
+          pendingChunkReads++;
+          var reader = new FileReader();
+          reader.onloadend = function() {
+            try {
+              var res = reader.result || "";
+              var comma = res.indexOf(",");
+              var b64 = comma >= 0 ? res.substring(comma + 1) : res;
+              if (b64) bridgeCall("onExportChunk", b64);
+            } finally {
+              pendingChunkReads = Math.max(0, pendingChunkReads - 1);
+              if (stopFired && pendingChunkReads === 0) finishExportDone();
+            }
+          };
+          reader.onerror = function() {
+            pendingChunkReads = Math.max(0, pendingChunkReads - 1);
+            if (stopFired && pendingChunkReads === 0) finishExportDone();
+          };
+          reader.readAsDataURL(ev.data);
+        }
+      };
+      recorder.onerror = function(ev) {
+        isExporting = false;
+        activeRecorder = null;
+        stopFired = false;
+        doneNotified = true;
+        setRecordingChrome(false);
+        stopAmbientAudio();
+        bridgeCall("onExportError", "MediaRecorder error: " + ((ev.error && ev.error.message) || "unknown"));
+      };
+      recorder.onstop = function() {
+        isExporting = false;
+        activeRecorder = null;
+        stopFired = true;
+        setRecordingChrome(false);
+        if (!isPlaying) stopAmbientAudio();
+        if (pendingChunkReads === 0) {
+          finishExportDone();
+        } else {
+          setTimeout(finishExportDone, 1500);
+        }
+      };
+
+      recorder.start(400);
+      var startWall = performance.now();
+      lastSubtitleIndex = -1;
+      function recLoop() {
+        if (!isExporting || !activeRecorder) return;
+        var elapsed = performance.now() - startWall;
+        if (elapsed >= dur) {
+          updateAtTime(dur - 16, false);
+          bridgeCall("onExportProgress", "0.95");
+          try { recorder.stop(); } catch (e) {}
+          return;
+        }
+        updateAtTime(elapsed, true);
+        bridgeCall("onExportProgress", String((elapsed / dur) * 0.92));
+        requestAnimationFrame(recLoop);
+      }
+      requestAnimationFrame(recLoop);
+      return true;
+    } catch (e) {
+      isExporting = false;
+      setRecordingChrome(false);
+      bridgeCall("onExportError", "Gagal memulai MediaRecorder: " + e.message);
+      return false;
+    }
+  };
+
+  window.cancelMediaRecorderExport = function() {
+    isExporting = false;
+    setRecordingChrome(false);
+    if (activeRecorder) {
+      var rec = activeRecorder;
+      activeRecorder = null;
+      rec.ondataavailable = null;
+      rec.onstop = null;
+      rec.onerror = null;
+      try { rec.stop(); } catch (e) {}
+    }
+  };
+
+  function boot() {
+    retryBtn.style.display = "none";
+    loadingTextEl.textContent = "Memuat mesin 3D Three.js Pro…";
+    loadThree(0, function() {
+      initRenderer();
+      if (!rafId) rafId = requestAnimationFrame(animate);
+      if (pendingSpecJson) {
+        window.loadSceneSpec(pendingSpecJson);
+      } else {
+        loadingTextEl.textContent = "Siap merender animasi 3D Three.js Pro";
+      }
+    }, function(errMsg) {
+      loadingTextEl.textContent = errMsg;
+      retryBtn.style.display = "inline-block";
+      bridgeCall("onSceneError", errMsg);
+    });
+  }
+
+  retryBtn.addEventListener("click", boot);
+  boot();
+})();
+</script>
+</body>
+</html>

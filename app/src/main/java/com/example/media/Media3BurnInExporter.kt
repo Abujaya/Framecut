@@ -197,7 +197,9 @@ object Media3BurnInExporter {
         val voiceoverFile = project.voiceoverPath?.let { File(it) }?.takeIf { it.exists() }
         val voiceoverDurationMs = if (voiceoverFile != null && project.voiceoverVolume > 0.01f) {
             val voUri = Uri.fromFile(voiceoverFile)
-            val voRawDur = VideoMediaHelper.getAudioDurationMs(context, voUri)
+            val voRawDur = withContext(Dispatchers.IO) {
+                VideoMediaHelper.getAudioDurationMs(context, voUri)
+            }
             val clippedVoDur = voRawDur.coerceAtMost(finalDurationMs).coerceAtLeast(500L)
             val voItem = MediaItem.Builder()
                 .setUri(voUri)
@@ -227,7 +229,9 @@ object Media3BurnInExporter {
         val bgmUriString = project.bgmUri?.takeIf { it.isNotBlank() }
         if (bgmUriString != null && project.bgmVolume > 0.01f) {
             val bgmUri = Uri.parse(bgmUriString)
-            val bgmRawDur = VideoMediaHelper.getAudioDurationMs(context, bgmUri).coerceAtLeast(500L)
+            val bgmRawDur = withContext(Dispatchers.IO) {
+                VideoMediaHelper.getAudioDurationMs(context, bgmUri)
+            }.coerceAtLeast(500L)
             val bgmItems = mutableListOf<EditedMediaItem>()
             var remainingMs = finalDurationMs
             var offsetMs = 0L
@@ -295,7 +299,6 @@ object Media3BurnInExporter {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         finished = true
                         if (continuation.isActive) {
-                            val savedToGallery = VideoMediaHelper.saveFileToGallery(context, outFile, fileName)
                             val shareUri = FileProvider.getUriForFile(
                                 context,
                                 "${context.packageName}.fileprovider",
@@ -304,7 +307,7 @@ object Media3BurnInExporter {
                             continuation.resume(
                                 ExportOutcome.VideoSaved(
                                     shareUri = shareUri,
-                                    savedToGallery = savedToGallery,
+                                    savedToGallery = false,
                                     fileName = fileName,
                                 )
                             )
@@ -359,9 +362,14 @@ object Media3BurnInExporter {
         }
 
         if (result is ExportOutcome.VideoSaved) {
+            val savedToGallery = withContext(Dispatchers.IO) {
+                VideoMediaHelper.saveFileToGallery(context, outFile, fileName)
+            }
             onProgress(1f)
+            result.copy(savedToGallery = savedToGallery)
+        } else {
+            result
         }
-        result
     }
 
     private fun computeTargetDimensions(ratio: Float, shortDim: Int): Pair<Int, Int> {

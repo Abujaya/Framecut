@@ -2,14 +2,19 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
 import android.graphics.RenderEffect
-import android.graphics.SurfaceTexture
-import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.util.Log
-import android.view.Surface as AndroidSurface
 import android.view.TextureView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -48,10 +53,9 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaption
-import android.widget.MediaController
-import android.widget.VideoView
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
@@ -80,12 +84,16 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,9 +114,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import com.example.R
 import com.example.ai.StyleDirectorResult
+import com.example.media.ComedySfxSynthesizer
+import com.example.media.StoryboardNarratorController
 import com.example.media.VideoMediaHelper
+import com.example.media.computeCameraMotionFrame
+import com.example.media.inferShotMotion
+import com.example.media.inferShotSfx
 import com.example.model.AiCutSuggestion
 import com.example.model.AiLanguage
 import com.example.model.AiVoice
@@ -126,8 +145,10 @@ import com.example.model.WatermarkPosition
 import com.example.model.formatTimecode
 import com.example.ui.AiTaskState
 import com.example.ui.ExportUiState
+import com.example.ui.ShotImageGenState
 import com.example.ui.VoiceoverUiState
 import com.example.ui.components.InteractiveTimeline
+import com.example.ui.components.Mp4PreviewDialog
 import com.example.ui.components.StudioDrawableImage
 import com.example.ui.theme.CaptionViolet
 import com.example.ui.theme.CoralPrimary
@@ -147,7 +168,9 @@ import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.TimecodeTextStyle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -193,6 +216,8 @@ fun EditorScreen(
     onLanguageChange: (AiLanguage) -> Unit,
     onVoiceSelect: (AiVoice) -> Unit,
     onGenerateVoiceover: (script: String, voice: AiVoice) -> Unit,
+    onGenerateFreeVoiceover: (script: String, voice: AiVoice) -> Unit = onGenerateVoiceover,
+    onRunAutoEdit: () -> Unit,
     onRunSmartCuts: () -> Unit,
     onRunAutoCaptions: () -> Unit,
     onRunColorDirector: () -> Unit,
@@ -222,7 +247,12 @@ fun EditorScreen(
     onUpdateWatermark: (text: String, position: WatermarkPosition, opacity: Float) -> Unit,
     onExportQualityChange: (ExportQuality) -> Unit,
     onExportBurnIn: () -> Unit,
+    onExportAnimatedMp4: () -> Unit = onExportBurnIn,
     onExportLossless: () -> Unit,
+    shotImageStates: Map<Int, ShotImageGenState> = emptyMap(),
+    onGenerateShotImage: (Int) -> Unit = {},
+    onGenerateAllShotImages: () -> Unit = {},
+    onAttachShotPhoto: (Int, Uri) -> Unit = { _, _ -> },
     onCancelExport: () -> Unit,
     onSaveSrtDownloads: () -> Unit,
     onSaveVoiceoverDownloads: () -> Unit,
@@ -233,19 +263,60 @@ fun EditorScreen(
     val context = LocalContext.current
     var showRenameDialog by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
+    var quickPreviewMp4Uri by remember(project.id) { mutableStateOf<Uri?>(null) }
 
-    // Playback simulation ticker when no video file is attached (for storyboard preview)
+    val latestPlayheadMs by rememberUpdatedState(playheadMs)
+    val latestOnSeek by rememberUpdatedState(onSeek)
+
+    val narrator = remember(context) { StoryboardNarratorController(context) }
+    DisposableEffect(narrator) {
+        onDispose { narrator.release() }
+    }
+
+    var lastTriggeredShotKey by remember(project.id) { mutableStateOf<String?>(null) }
+    val activeStoryboardShot = remember(project.storyboardShots, playheadMs) {
+        project.storyboardShots.firstOrNull { playheadMs in it.startMs..it.endMs }
+            ?: project.storyboardShots.lastOrNull { playheadMs >= it.startMs }
+    }
+
+    // Trigger free Indonesian TTS narration + synthesized comedy SFX as shots play
+    LaunchedEffect(isPlaying, project.hasVideo, project.isMuted, activeStoryboardShot?.index, project.id) {
+        if (!isPlaying || project.hasVideo || project.isMuted) {
+            narrator.stop()
+            if (!isPlaying) lastTriggeredShotKey = null
+            return@LaunchedEffect
+        }
+        val shot = activeStoryboardShot ?: return@LaunchedEffect
+        val key = "${project.id}_${shot.index}"
+        if (key != lastTriggeredShotKey) {
+            lastTriggeredShotKey = key
+            ComedySfxSynthesizer.playSfxAsync(inferShotSfx(shot), volume = project.volume.coerceIn(0.3f, 0.9f))
+            val captionFallback = project.captions.firstOrNull {
+                it.startMs < shot.endMs && it.endMs > shot.startMs
+            }?.text.orEmpty()
+            val spoken = shot.voiceover.ifBlank { captionFallback }.trim()
+            if (spoken.isNotEmpty()) {
+                narrator.speak(spoken, project.aiLanguage, rate = project.playbackSpeed)
+            }
+        }
+    }
+
+    // Playback simulation ticker when no video file is attached (for animated storyboard preview)
     LaunchedEffect(isPlaying, project.hasVideo, project.playbackSpeed, project.trimStartMs, project.trimEndMs) {
         if (isPlaying && !project.hasVideo) {
-            var current = playheadMs
-            val stepMs = 40L
+            var current = latestPlayheadMs
+            val stepMs = 33L
             while (isPlaying) {
                 delay(stepMs)
+                if (kotlin.math.abs(latestPlayheadMs - current) > 250L) {
+                    current = latestPlayheadMs
+                }
                 current += (stepMs * project.playbackSpeed).toLong()
                 if (current >= project.trimEndMs) {
                     current = project.trimStartMs
+                    lastTriggeredShotKey = null
                 }
-                onSeek(current)
+                latestOnSeek(current)
             }
         }
     }
@@ -394,7 +465,9 @@ fun EditorScreen(
                             contrast = project.contrast,
                             saturation = project.saturation,
                             filterPreset = project.filterPreset,
+                            fillFrame = project.fillFrame,
                             autoAdvanceOnEnd = hasMultipleClips,
+                            onAttachVideo = onAttachVideo,
                             onProgressUpdate = { posMs ->
                                 if (isPlaying) onSeek(posMs)
                             },
@@ -420,13 +493,59 @@ fun EditorScreen(
                                 saturation = project.saturation,
                             )
                         }
-                        StudioDrawableImage(
-                            resId = backdropRes,
-                            contentDescription = project.title,
-                            contentScale = if (project.fillFrame) ContentScale.Crop else ContentScale.Fit,
-                            colorFilter = colorFilter,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        val activeMotionShot = activeShot ?: project.storyboardShots.lastOrNull { playheadMs >= it.startMs }
+                        val shotProgress = if (activeMotionShot != null) {
+                            val dur = (activeMotionShot.endMs - activeMotionShot.startMs).coerceAtLeast(500L)
+                            ((playheadMs - activeMotionShot.startMs).toFloat() / dur).coerceIn(0f, 1f)
+                        } else {
+                            val dur = project.trimmedDurationMs.coerceAtLeast(1_000L)
+                            ((playheadMs - project.trimStartMs).toFloat() / dur).coerceIn(0f, 1f)
+                        }
+                        val motionType = activeMotionShot?.let { inferShotMotion(it) }
+                            ?: com.example.media.ShotCameraMotion.KEN_BURNS
+                        val camFrame = computeCameraMotionFrame(motionType, if (isPlaying || playheadMs > 0L) shotProgress else 0f)
+                        val shotBitmap by produceState<Bitmap?>(initialValue = null, key1 = activeMotionShot?.imagePath) {
+                            val path = activeMotionShot?.imagePath
+                            value = if (!path.isNullOrBlank()) {
+                                withContext(Dispatchers.IO) {
+                                    VideoMediaHelper.decodeSampledBitmapFromFile(path, maxDimension = 1080)
+                                }
+                            } else {
+                                null
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = camFrame.scale
+                                    scaleY = camFrame.scale
+                                    translationX = camFrame.translateXRatio * size.width
+                                    translationY = camFrame.translateYRatio * size.height
+                                    rotationZ = camFrame.rotationDeg
+                                },
+                        ) {
+                            val currentShotBitmap = shotBitmap
+                            if (currentShotBitmap != null) {
+                                Image(
+                                    bitmap = currentShotBitmap.asImageBitmap(),
+                                    contentDescription = activeMotionShot?.title ?: project.title,
+                                    contentScale = if (project.fillFrame) ContentScale.Crop else ContentScale.Fit,
+                                    colorFilter = colorFilter,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                StudioDrawableImage(
+                                    resId = backdropRes,
+                                    contentDescription = project.title,
+                                    contentScale = if (project.fillFrame) ContentScale.Crop else ContentScale.Fit,
+                                    colorFilter = colorFilter,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+
                         // Subtle color tint overlay matching preset
                         if (project.filterPreset.tintAlpha > 0f) {
                             Box(
@@ -434,6 +553,33 @@ fun EditorScreen(
                                     .fillMaxSize()
                                     .background(project.filterPreset.tintColor.copy(alpha = project.filterPreset.tintAlpha)),
                             )
+                        }
+
+                        // Comic impact speed lines during fast zoom / comedy shake scenes
+                        if (camFrame.showSpeedLines && camFrame.impactAlpha > 0.05f) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val cx = size.width / 2f
+                                val cy = size.height / 2f
+                                val innerR = minOf(size.width, size.height) * 0.34f
+                                val outerR = maxOf(size.width, size.height) * 0.85f
+                                val rays = 14
+                                val alpha = (camFrame.impactAlpha * 0.65f).coerceIn(0f, 0.7f)
+                                val phase = shotProgress * 5f
+                                for (r in 0 until rays) {
+                                    val angle = (r.toFloat() / rays) * (2.0 * kotlin.math.PI) + phase * 0.12
+                                    val x1 = cx + (kotlin.math.cos(angle) * innerR).toFloat()
+                                    val y1 = cy + (kotlin.math.sin(angle) * innerR).toFloat()
+                                    val x2 = cx + (kotlin.math.cos(angle) * outerR).toFloat()
+                                    val y2 = cy + (kotlin.math.sin(angle) * outerR).toFloat()
+                                    drawLine(
+                                        color = Color.White.copy(alpha = alpha),
+                                        start = Offset(x1, y1),
+                                        end = Offset(x2, y2),
+                                        strokeWidth = 3f,
+                                        cap = StrokeCap.Round,
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -467,8 +613,10 @@ fun EditorScreen(
                         }
                     }
 
-                    // Active storyboard shot cue pill
+                    // Active storyboard shot cue pill with motion + SFX indicator
                     if (!project.hasVideo && activeShot != null) {
+                        val motionLabel = remember(activeShot) { inferShotMotion(activeShot).label }
+                        val sfxLabel = remember(activeShot) { inferShotSfx(activeShot).label }
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = ScrimDark,
@@ -477,13 +625,46 @@ fun EditorScreen(
                                 .padding(8.dp),
                         ) {
                             Text(
-                                text = "SHOT ${activeShot.index}: ${activeShot.title}",
+                                text = "SHOT ${activeShot.index}: $motionLabel · $sfxLabel",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = CyanAi,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                             )
+                        }
+                    }
+
+                    if (!project.hasVideo && exportState is ExportUiState.Completed) {
+                        Surface(
+                            onClick = {
+                                onSetPlaying(false)
+                                quickPreviewMp4Uri = exportState.shareUri
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = StatusSuccess,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .testTag("editor_quick_play_mp4_pill"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Putar MP4",
+                                    tint = ObsidianBg,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "Putar MP4",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = ObsidianBg,
+                                )
+                            }
                         }
                     }
 
@@ -544,6 +725,7 @@ fun EditorScreen(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(10.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag("editor_attach_video_button"),
                     ) {
                         Row(
@@ -617,8 +799,8 @@ fun EditorScreen(
                 }
             }
 
-            // AI Task Status Banner
-            AnimatedVisibility(visible = aiTaskState !is AiTaskState.Idle) {
+            // AI Task Status Banner (shown outside AI panel where inline card is already visible)
+            AnimatedVisibility(visible = aiTaskState !is AiTaskState.Idle && activeTool != EditorTool.AI) {
                 when (aiTaskState) {
                     is AiTaskState.Running -> {
                         Surface(
@@ -748,13 +930,20 @@ fun EditorScreen(
                             onLanguageChange = onLanguageChange,
                             onVoiceSelect = onVoiceSelect,
                             onGenerateVoiceover = onGenerateVoiceover,
+                            onGenerateFreeVoiceover = onGenerateFreeVoiceover,
                             onSaveVoiceoverDownloads = onSaveVoiceoverDownloads,
+                            onRunAutoEdit = onRunAutoEdit,
                             onRunSmartCuts = onRunSmartCuts,
                             onRunAutoCaptions = onRunAutoCaptions,
                             onRunColorDirector = onRunColorDirector,
                             onApplyStyle = onApplyStyle,
                             onApplyCut = onApplyCut,
                             onSendChat = onSendChat,
+                            onDismissAiBanner = onDismissAiBanner,
+                            shotImageStates = shotImageStates,
+                            onGenerateShotImage = onGenerateShotImage,
+                            onGenerateAllShotImages = onGenerateAllShotImages,
+                            onAttachShotPhoto = onAttachShotPhoto,
                         )
                         EditorTool.CAPTIONS -> CaptionsToolPanel(
                             project = project,
@@ -887,7 +1076,7 @@ fun EditorScreen(
             onDismissRequest = {
                 previewExportUri = null
                 showExportSheet = false
-                if (exportState is ExportUiState.Completed || exportState is ExportUiState.Error) {
+                if (exportState is ExportUiState.Error) {
                     onResetExport()
                 }
             },
@@ -964,8 +1153,8 @@ fun EditorScreen(
                         }
 
                         Button(
-                            onClick = onExportBurnIn,
-                            enabled = project.hasVideo,
+                            onClick = { if (project.hasVideo) onExportBurnIn() else onExportAnimatedMp4() },
+                            enabled = true,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = CoralPrimary,
                                 contentColor = ObsidianBg,
@@ -979,46 +1168,54 @@ fun EditorScreen(
                             Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Render ${project.exportQuality.label} Burn-in MP4",
+                                text = if (project.hasVideo) {
+                                    "Render ${project.exportQuality.label} Burn-in MP4"
+                                } else {
+                                    "Export Video Animasi MP4 (Gratis + TTS)"
+                                },
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             )
                         }
-                        val mixNotes = buildList {
-                            add("${project.filterPreset.label} grade")
-                            add("${project.playbackSpeed}x speed")
-                            if (project.captions.isNotEmpty()) add("${project.captions.size} subtitle")
-                            if (project.watermarkText.isNotBlank()) add("watermark")
-                            if (!project.voiceoverPath.isNullOrBlank()) add("AI voiceover")
-                            if (!project.bgmUri.isNullOrBlank()) add("BGM${if (project.autoDuckBgm) " + ducking" else ""}")
-                        }.joinToString(" · ")
+                        val mixNotes = if (project.hasVideo) {
+                            buildList {
+                                add("${project.filterPreset.label} grade")
+                                add("${project.playbackSpeed}x speed")
+                                if (project.captions.isNotEmpty()) add("${project.captions.size} subtitle")
+                                if (project.watermarkText.isNotBlank()) add("watermark")
+                                if (!project.voiceoverPath.isNullOrBlank()) add("AI voiceover")
+                                if (!project.bgmUri.isNullOrBlank()) add("BGM${if (project.autoDuckBgm) " + ducking" else ""}")
+                            }.joinToString(" · ")
+                        } else {
+                            "Animasi kamera (Zoom/Shake/Geser) · Narator TTS Indonesia · SFX komedi · Subtitle · Galeri Movies/FrameCut"
+                        }
                         Text(
                             text = "Ikut ter-render: $mixNotes",
                             style = MaterialTheme.typography.labelSmall,
                             color = InkSecondary,
                         )
-                        OutlinedButton(
-                            onClick = onExportLossless,
-                            enabled = project.hasVideo,
-                            border = BorderStroke(1.dp, CyanAi.copy(alpha = if (project.hasVideo) 0.6f else 0.25f)),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("export_lossless_mp4_button"),
-                        ) {
-                            Icon(Icons.Rounded.ContentCut, contentDescription = null, tint = CyanAi, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
+                        if (project.hasVideo) {
+                            OutlinedButton(
+                                onClick = onExportLossless,
+                                border = BorderStroke(1.dp, CyanAi.copy(alpha = 0.6f)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("export_lossless_mp4_button"),
+                            ) {
+                                Icon(Icons.Rounded.ContentCut, contentDescription = null, tint = CyanAi, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Fast Lossless Trim (Active Clip)",
+                                    color = InkPrimary,
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        } else {
                             Text(
-                                text = "Fast Lossless Trim (Active Clip)",
-                                color = InkPrimary,
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                        if (!project.hasVideo) {
-                            Text(
-                                text = "Attach a real video clip to export an MP4. You can still share your SRT captions and AI edit plan right now.",
+                                text = "Tanpa video berbayar: video dirender langsung di HP menjadi file .mp4 H.264/AAC yang siap diputar di Galeri dan dibagikan.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = InkMuted,
+                                color = CyanAi.copy(alpha = 0.9f),
                             )
                         }
                     }
@@ -1225,41 +1422,23 @@ fun EditorScreen(
 
         val uriToPreview = previewExportUri
         if (uriToPreview != null) {
-            AlertDialog(
-                onDismissRequest = { previewExportUri = null },
-                containerColor = ObsidianBg,
-                title = { Text("Preview Hasil Export", color = InkPrimary) },
-                text = {
-                    AndroidView(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(300.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.Black),
-                        factory = { ctx ->
-                            VideoView(ctx).apply {
-                                val controller = MediaController(ctx)
-                                controller.setAnchorView(this)
-                                setMediaController(controller)
-                                setVideoURI(uriToPreview)
-                                setOnPreparedListener { mp ->
-                                    mp.isLooping = true
-                                    start()
-                                }
-                            }
-                        },
-                        onRelease = { videoView ->
-                            runCatching { videoView.stopPlayback() }
-                        },
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = { previewExportUri = null }) {
-                        Text("Tutup", color = CoralPrimary, fontWeight = FontWeight.Bold)
-                    }
-                },
+            Mp4PreviewDialog(
+                videoUri = uriToPreview,
+                title = "Preview Hasil Export",
+                mimeType = "video/mp4",
+                onDismiss = { previewExportUri = null },
             )
         }
+    }
+
+    val editorPreviewUri = quickPreviewMp4Uri
+    if (editorPreviewUri != null) {
+        Mp4PreviewDialog(
+            videoUri = editorPreviewUri,
+            title = project.title,
+            mimeType = "video/mp4",
+            onDismiss = { quickPreviewMp4Uri = null },
+        )
     }
 }
 
@@ -1338,6 +1517,7 @@ private fun LiveCaptionOverlay(
     }
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 private fun VideoPreviewPlayer(
     videoUri: String,
@@ -1351,113 +1531,136 @@ private fun VideoPreviewPlayer(
     contrast: Float,
     saturation: Float,
     filterPreset: FilterPreset,
+    fillFrame: Boolean,
     autoAdvanceOnEnd: Boolean,
+    onAttachVideo: () -> Unit,
     onProgressUpdate: (Long) -> Unit,
     onPlaybackEnded: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var isPrepared by remember { mutableStateOf(false) }
+    var playbackError by remember { mutableStateOf<String?>(null) }
+    var videoWidth by remember { mutableIntStateOf(0) }
+    var videoHeight by remember { mutableIntStateOf(0) }
+    var viewWidth by remember { mutableIntStateOf(0) }
+    var viewHeight by remember { mutableIntStateOf(0) }
 
-    // Switch data source cleanly when switching between clips in a multi-clip sequence
-    LaunchedEffect(videoUri) {
-        val player = mediaPlayer ?: return@LaunchedEffect
-        isPrepared = false
-        runCatching {
-            player.reset()
-            player.setDataSource(context, Uri.parse(videoUri))
-            player.setOnPreparedListener { prepared ->
-                isPrepared = true
-                prepared.setVolume(volume, volume)
-                runCatching {
-                    val params = prepared.playbackParams
-                    params.speed = playbackSpeed.coerceIn(0.5f, 2.0f)
-                    prepared.playbackParams = params
-                }
-                prepared.seekTo(trimStartMs.toInt())
-                if (isPlaying) prepared.start() else prepared.pause()
-            }
-            player.setOnCompletionListener { onPlaybackEnded() }
-            player.prepareAsync()
-        }.onFailure { err ->
-            Log.e("VideoPreviewPlayer", "Failed to switch clip URI", err)
+    val currentIsPlaying by rememberUpdatedState(isPlaying)
+    val currentPlayheadMs by rememberUpdatedState(playheadMs)
+    val currentTrimStartMs by rememberUpdatedState(trimStartMs)
+    val currentTrimEndMs by rememberUpdatedState(trimEndMs)
+    val currentAutoAdvance by rememberUpdatedState(autoAdvanceOnEnd)
+    val currentOnProgressUpdate by rememberUpdatedState(onProgressUpdate)
+    val currentOnPlaybackEnded by rememberUpdatedState(onPlaybackEnded)
+
+    val exoPlayer = remember(context) {
+        ExoPlayer.Builder(context).build().apply {
+            repeatMode = Player.REPEAT_MODE_OFF
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val effectiveW = (videoSize.width * videoSize.pixelWidthHeightRatio).toInt().coerceAtLeast(1)
+                    videoWidth = effectiveW
+                    videoHeight = videoSize.height
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_READY -> {
+                        isPrepared = true
+                        playbackError = null
+                    }
+                    Player.STATE_ENDED -> {
+                        currentOnPlaybackEnded()
+                    }
+                    else -> Unit
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                Log.e("VideoPreviewPlayer", "ExoPlayer error code=${error.errorCodeName} uri=$videoUri", error)
+                isPrepared = false
+                playbackError = "Video tidak dapat diputar (${error.errorCodeName}). Pilih ulang file video jika akses sudah berubah."
+            }
+        }
+        exoPlayer.addListener(listener)
         onDispose {
-            runCatching {
-                mediaPlayer?.stop()
-                mediaPlayer?.release()
-            }
-            mediaPlayer = null
-            isPrepared = false
+            exoPlayer.removeListener(listener)
+            runCatching { exoPlayer.stop() }
+            runCatching { exoPlayer.release() }
         }
     }
 
-    LaunchedEffect(isPlaying, isPrepared) {
-        val player = mediaPlayer ?: return@LaunchedEffect
-        if (!isPrepared) return@LaunchedEffect
+    // Load or switch clip cleanly whenever videoUri changes
+    LaunchedEffect(videoUri, exoPlayer) {
+        isPrepared = false
+        playbackError = null
         runCatching {
-            if (isPlaying) {
-                if (player.currentPosition.toLong() >= trimEndMs - 100L ||
-                    player.currentPosition.toLong() < trimStartMs
-                ) {
-                    player.seekTo(trimStartMs.toInt())
-                }
-                player.start()
-            } else if (player.isPlaying) {
-                player.pause()
-            }
+            exoPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(videoUri)))
+            exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed.coerceIn(0.5f, 2.0f))
+            exoPlayer.volume = volume.coerceIn(0f, 1f)
+            exoPlayer.seekTo(currentPlayheadMs.coerceAtLeast(currentTrimStartMs).coerceAtLeast(0L))
+            exoPlayer.playWhenReady = currentIsPlaying
+            exoPlayer.prepare()
+        }.onFailure { err ->
+            Log.e("VideoPreviewPlayer", "Failed to load clip URI", err)
+            playbackError = "Gagal membuka klip video. Coba pilih ulang video."
         }
     }
 
-    LaunchedEffect(volume, isPrepared) {
-        if (isPrepared) {
-            runCatching { mediaPlayer?.setVolume(volume, volume) }
+    LaunchedEffect(isPlaying, isPrepared, exoPlayer) {
+        if (!isPrepared) return@LaunchedEffect
+        if (isPlaying) {
+            val pos = exoPlayer.currentPosition
+            if (pos >= currentTrimEndMs - 100L || pos < currentTrimStartMs) {
+                exoPlayer.seekTo(currentTrimStartMs.coerceAtLeast(0L))
+            }
+            exoPlayer.playWhenReady = true
+            exoPlayer.play()
+        } else {
+            exoPlayer.playWhenReady = false
+            exoPlayer.pause()
         }
     }
 
-    LaunchedEffect(playbackSpeed, isPrepared) {
-        if (isPrepared) {
-            runCatching {
-                val player = mediaPlayer ?: return@runCatching
-                val wasPlaying = player.isPlaying
-                val params = player.playbackParams
-                params.speed = playbackSpeed.coerceIn(0.5f, 2.0f)
-                player.playbackParams = params
-                if (!wasPlaying) player.pause()
-            }
-        }
+    LaunchedEffect(volume, exoPlayer) {
+        exoPlayer.volume = volume.coerceIn(0f, 1f)
+    }
+
+    LaunchedEffect(playbackSpeed, exoPlayer) {
+        exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed.coerceIn(0.5f, 2.0f))
     }
 
     // Sync seek when paused or scrubbed far from current player position
-    LaunchedEffect(playheadMs, isPlaying, isPrepared) {
-        val player = mediaPlayer ?: return@LaunchedEffect
+    LaunchedEffect(playheadMs, isPlaying, isPrepared, exoPlayer) {
         if (!isPrepared) return@LaunchedEffect
-        val currentPos = runCatching { player.currentPosition.toLong() }.getOrDefault(playheadMs)
+        val currentPos = exoPlayer.currentPosition
         val diff = kotlin.math.abs(currentPos - playheadMs)
-        if (!isPlaying || diff > 450L) {
-            runCatching { player.seekTo(playheadMs.toInt()) }
+        if (!isPlaying || diff > 900L) {
+            exoPlayer.seekTo(playheadMs.coerceAtLeast(0L))
         }
     }
 
     // Emit live playback timecode updates & handle multi-clip auto-advance
-    LaunchedEffect(isPlaying, isPrepared, trimStartMs, trimEndMs, autoAdvanceOnEnd, videoUri) {
+    LaunchedEffect(isPlaying, isPrepared, videoUri, exoPlayer) {
         while (isPlaying && isPrepared) {
-            val player = mediaPlayer ?: break
-            val pos = runCatching { player.currentPosition.toLong() }.getOrDefault(playheadMs)
-            if (pos >= trimEndMs) {
-                if (autoAdvanceOnEnd) {
-                    onPlaybackEnded()
+            val pos = exoPlayer.currentPosition
+            if (pos >= currentTrimEndMs) {
+                if (currentAutoAdvance) {
+                    currentOnPlaybackEnded()
                     break
                 } else {
-                    runCatching { player.seekTo(trimStartMs.toInt()) }
-                    onProgressUpdate(trimStartMs)
+                    exoPlayer.seekTo(currentTrimStartMs.coerceAtLeast(0L))
+                    currentOnProgressUpdate(currentTrimStartMs)
                 }
             } else {
-                onProgressUpdate(pos)
+                currentOnProgressUpdate(pos)
             }
             delay(50L)
         }
@@ -1472,55 +1675,86 @@ private fun VideoPreviewPlayer(
         )
     }
 
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            TextureView(ctx).apply {
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-                        runCatching {
-                            val mp = MediaPlayer().apply {
-                                setSurface(AndroidSurface(surface))
-                                setDataSource(context, Uri.parse(videoUri))
-                                setOnPreparedListener { prepared ->
-                                    isPrepared = true
-                                    prepared.setVolume(volume, volume)
-                                    prepared.seekTo(playheadMs.toInt())
-                                    if (isPlaying) prepared.start()
-                                }
-                                setOnCompletionListener { onPlaybackEnded() }
-                                prepareAsync()
-                            }
-                            mediaPlayer = mp
-                        }.onFailure { err ->
-                            Log.e("VideoPreviewPlayer", "Failed to initialize MediaPlayer", err)
+    Box(modifier = modifier) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+                        val nw = r - l
+                        val nh = b - t
+                        if (nw > 0 && nh > 0 && (nw != viewWidth || nh != viewHeight)) {
+                            viewWidth = nw
+                            viewHeight = nh
                         }
                     }
-
-                    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = Unit
-                    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                        runCatching {
-                            mediaPlayer?.release()
-                            mediaPlayer = null
-                            isPrepared = false
+                    exoPlayer.setVideoTextureView(this)
+                }
+            },
+            update = { textureView ->
+                exoPlayer.setVideoTextureView(textureView)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    textureView.setRenderEffect(
+                        androidColorMatrix?.let { matrix ->
+                            RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(matrix))
                         }
-                        return true
+                    )
+                }
+                val vw = (if (viewWidth > 0) viewWidth else textureView.width).toFloat()
+                val vh = (if (viewHeight > 0) viewHeight else textureView.height).toFloat()
+                val cw = videoWidth.toFloat()
+                val ch = videoHeight.toFloat()
+                if (vw > 0f && vh > 0f && cw > 0f && ch > 0f) {
+                    val scaleX = vw / cw
+                    val scaleY = vh / ch
+                    val scale = if (fillFrame) maxOf(scaleX, scaleY) else minOf(scaleX, scaleY)
+                    val scaledW = cw * scale
+                    val scaledH = ch * scale
+                    val matrix = Matrix().apply {
+                        setScale(scaledW / vw, scaledH / vh, vw / 2f, vh / 2f)
                     }
+                    textureView.setTransform(matrix)
+                }
+            },
+            onRelease = { textureView ->
+                runCatching { exoPlayer.clearVideoTextureView(textureView) }
+            },
+        )
 
-                    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+        if (playbackError != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xE60B0D12))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = CoralPrimary,
+                    modifier = Modifier.size(28.dp),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = playbackError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkPrimary,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onAttachVideo,
+                    border = BorderStroke(1.dp, CoralPrimary),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.height(48.dp),
+                ) {
+                    Text("Pilih Ulang Video", color = CoralPrimary, fontWeight = FontWeight.Bold)
                 }
             }
-        },
-        update = { textureView ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                textureView.setRenderEffect(
-                    androidColorMatrix?.let { matrix ->
-                        RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(matrix))
-                    }
-                )
-            }
-        },
-    )
+        }
+    }
 }
 
 private fun buildAndroidColorMatrix(

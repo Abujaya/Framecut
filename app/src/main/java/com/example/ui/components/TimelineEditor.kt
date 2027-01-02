@@ -30,8 +30,11 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,6 +89,12 @@ fun InteractiveTimeline(
     val handleWidthDp = 16.dp
     val handleWidthPx = with(density) { handleWidthDp.toPx() }
 
+    val currentSafeDuration by rememberUpdatedState(safeDuration)
+    val currentTrimStartMs by rememberUpdatedState(trimStartMs)
+    val currentTrimEndMs by rememberUpdatedState(trimEndMs)
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    val currentOnTrimChange by rememberUpdatedState(onTrimChange)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -99,6 +108,7 @@ fun InteractiveTimeline(
             modifier = Modifier.fillMaxWidth(),
         ) {
             val trackWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+            val currentTrackWidthPx by rememberUpdatedState(trackWidthPx)
             val startFrac = (trimStartMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
             val endFrac = (trimEndMs.toFloat() / safeDuration.toFloat()).coerceIn(startFrac, 1f)
             val playFrac = (playheadMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
@@ -111,17 +121,19 @@ fun InteractiveTimeline(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(22.dp)
-                        .pointerInput(safeDuration, trackWidthPx) {
+                        .height(30.dp)
+                        .pointerInput(Unit) {
                             detectTapGestures { offset ->
-                                val frac = (offset.x / trackWidthPx).coerceIn(0f, 1f)
-                                onSeek((frac * safeDuration).toLong())
+                                val frac = (offset.x / currentTrackWidthPx).coerceIn(0f, 1f)
+                                currentOnSeek((frac * currentSafeDuration).toLong())
                             }
                         },
                 ) {
                     val tickCount = 5
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.Center),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         for (i in 0..tickCount) {
@@ -136,14 +148,15 @@ fun InteractiveTimeline(
 
                     // AI cut pins
                     aiCuts.forEach { cut ->
-                        val frac = (cut.startMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 0.96f)
+                        val frac = (cut.startMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 0.94f)
                         val xPx = (frac * trackWidthPx).roundToInt()
                         Box(
                             modifier = Modifier
-                                .offset { IntOffset(xPx - 10, 0) }
-                                .size(22.dp)
+                                .offset { IntOffset((xPx - 14).coerceAtLeast(0), 1) }
+                                .minimumInteractiveComponentSize()
+                                .size(28.dp)
                                 .clip(CircleShape)
-                                .background(CyanAi.copy(alpha = 0.22f))
+                                .background(CyanAi.copy(alpha = 0.25f))
                                 .clickable { onCutMarkerTap(cut) },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -151,7 +164,7 @@ fun InteractiveTimeline(
                                 imageVector = Icons.Rounded.AutoAwesome,
                                 contentDescription = cut.label,
                                 tint = CyanAi,
-                                modifier = Modifier.size(12.dp),
+                                modifier = Modifier.size(14.dp),
                             )
                         }
                     }
@@ -164,17 +177,17 @@ fun InteractiveTimeline(
                         .height(54.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(ObsidianBg)
-                        .pointerInput(safeDuration, trackWidthPx) {
+                        .pointerInput(Unit) {
                             detectTapGestures { offset ->
-                                val frac = (offset.x / trackWidthPx).coerceIn(0f, 1f)
-                                onSeek((frac * safeDuration).toLong())
+                                val frac = (offset.x / currentTrackWidthPx).coerceIn(0f, 1f)
+                                currentOnSeek((frac * currentSafeDuration).toLong())
                             }
                         }
-                        .pointerInput(safeDuration, trackWidthPx) {
+                        .pointerInput(Unit) {
                             detectHorizontalDragGestures { change, _ ->
                                 change.consume()
-                                val frac = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
-                                onSeek((frac * safeDuration).toLong())
+                                val frac = (change.position.x / currentTrackWidthPx).coerceIn(0f, 1f)
+                                currentOnSeek((frac * currentSafeDuration).toLong())
                             }
                         },
                 ) {
@@ -246,67 +259,98 @@ fun InteractiveTimeline(
                             .border(2.dp, CoralPrimary, RoundedCornerShape(6.dp)),
                     )
 
-                    // Left draggable trim handle
+                    // Left draggable trim handle (16dp visual bar + 36dp touch target)
+                    val touchHalfPx = with(density) { 10.dp.toPx() }.roundToInt()
                     Box(
                         modifier = Modifier
-                            .offset { IntOffset(selectionStartPx, 0) }
-                            .width(handleWidthDp)
+                            .offset { IntOffset((selectionStartPx - touchHalfPx).coerceAtLeast(0), 0) }
+                            .width(36.dp)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp))
-                            .background(CoralPrimary)
-                            .pointerInput(safeDuration, trimStartMs, trimEndMs, trackWidthPx) {
+                            .pointerInput(Unit) {
+                                var dragStartBaseMs = 0f
+                                var dragFixedEndMs = 0L
                                 detectHorizontalDragGestures(
                                     onDragStart = {
+                                        dragStartBaseMs = currentTrimStartMs.toFloat()
+                                        dragFixedEndMs = currentTrimEndMs
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                 ) { change, dragAmount ->
                                     change.consume()
-                                    val deltaMs = (dragAmount / trackWidthPx * safeDuration).toLong()
-                                    val nextStart = (trimStartMs + deltaMs).coerceIn(0L, trimEndMs - 500L)
-                                    onTrimChange(nextStart, trimEndMs)
+                                    val deltaMs = (dragAmount / currentTrackWidthPx) * currentSafeDuration
+                                    dragStartBaseMs = (dragStartBaseMs + deltaMs)
+                                        .coerceIn(0f, (dragFixedEndMs - 500L).coerceAtLeast(0L).toFloat())
+                                    currentOnTrimChange(dragStartBaseMs.toLong(), dragFixedEndMs)
                                 }
                             },
-                        contentAlignment = Alignment.Center,
+                        contentAlignment = Alignment.CenterStart,
                     ) {
                         Box(
                             modifier = Modifier
-                                .width(2.dp)
-                                .height(20.dp)
-                                .clip(CircleShape)
-                                .background(ObsidianBg),
-                        )
+                                .offset { IntOffset(if (selectionStartPx >= touchHalfPx) touchHalfPx else selectionStartPx, 0) }
+                                .width(handleWidthDp)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp))
+                                .background(CoralPrimary),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .height(20.dp)
+                                    .clip(CircleShape)
+                                    .background(ObsidianBg),
+                            )
+                        }
                     }
 
-                    // Right draggable trim handle
+                    // Right draggable trim handle (16dp visual bar + 36dp touch target)
                     val rightHandleX = ((endFrac * trackWidthPx) - handleWidthPx).roundToInt().coerceAtLeast(0)
+                    val rightTouchW = with(density) { 36.dp.toPx() }.roundToInt()
+                    val rightTouchX = ((endFrac * trackWidthPx) - rightTouchW + touchHalfPx).roundToInt()
+                        .coerceIn(0, (trackWidthPx.roundToInt() - rightTouchW).coerceAtLeast(0))
+                    val rightVisualInTouchX = (rightHandleX - rightTouchX).coerceIn(0, (rightTouchW - handleWidthPx.roundToInt()).coerceAtLeast(0))
                     Box(
                         modifier = Modifier
-                            .offset { IntOffset(rightHandleX, 0) }
-                            .width(handleWidthDp)
+                            .offset { IntOffset(rightTouchX, 0) }
+                            .width(36.dp)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp))
-                            .background(CoralPrimary)
-                            .pointerInput(safeDuration, trimStartMs, trimEndMs, trackWidthPx) {
+                            .pointerInput(Unit) {
+                                var dragEndBaseMs = 0f
+                                var dragFixedStartMs = 0L
                                 detectHorizontalDragGestures(
                                     onDragStart = {
+                                        dragEndBaseMs = currentTrimEndMs.toFloat()
+                                        dragFixedStartMs = currentTrimStartMs
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                 ) { change, dragAmount ->
                                     change.consume()
-                                    val deltaMs = (dragAmount / trackWidthPx * safeDuration).toLong()
-                                    val nextEnd = (trimEndMs + deltaMs).coerceIn(trimStartMs + 500L, safeDuration)
-                                    onTrimChange(trimStartMs, nextEnd)
+                                    val deltaMs = (dragAmount / currentTrackWidthPx) * currentSafeDuration
+                                    dragEndBaseMs = (dragEndBaseMs + deltaMs)
+                                        .coerceIn((dragFixedStartMs + 500L).toFloat(), currentSafeDuration.toFloat())
+                                    currentOnTrimChange(dragFixedStartMs, dragEndBaseMs.toLong())
                                 }
                             },
-                        contentAlignment = Alignment.Center,
+                        contentAlignment = Alignment.CenterStart,
                     ) {
                         Box(
                             modifier = Modifier
-                                .width(2.dp)
-                                .height(20.dp)
-                                .clip(CircleShape)
-                                .background(ObsidianBg),
-                        )
+                                .offset { IntOffset(rightVisualInTouchX, 0) }
+                                .width(handleWidthDp)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp))
+                                .background(CoralPrimary),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .height(20.dp)
+                                    .clip(CircleShape)
+                                    .background(ObsidianBg),
+                            )
+                        }
                     }
 
                     // Playhead needle

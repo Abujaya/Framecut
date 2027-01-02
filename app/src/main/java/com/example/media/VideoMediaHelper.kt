@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -20,6 +21,8 @@ import com.example.model.VideoProject
 import com.example.model.buildEditPlanText
 import com.example.model.buildSrtContent
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -140,6 +143,25 @@ object VideoMediaHelper {
         }
     }
 
+    suspend fun saveAudioBytesAsWavFile(
+        context: Context,
+        projectId: String,
+        audioBytes: ByteArray,
+        mimeType: String,
+    ): String = withContext(Dispatchers.IO) {
+        require(audioBytes.isNotEmpty()) { "Audio stream from AI TTS is empty." }
+        val dir = File(context.filesDir, VOICEOVER_DIR_NAME).apply { mkdirs() }
+        val file = File(dir, "vo_${projectId}_${System.currentTimeMillis()}.wav")
+        val finalBytes = if (isWavContainer(audioBytes)) {
+            audioBytes
+        } else {
+            val sampleRate = parseSampleRateFromMimeType(mimeType)
+            wrapPcmInWav(audioBytes, sampleRate = sampleRate, channels = 1, bitsPerSample = 16)
+        }
+        file.writeBytes(finalBytes)
+        file.absolutePath
+    }
+
     suspend fun savePcmAsWavFile(
         context: Context,
         projectId: String,
@@ -153,6 +175,24 @@ object VideoMediaHelper {
         val wavBytes = wrapPcmInWav(pcmBytes, sampleRate, channels, bitsPerSample)
         file.writeBytes(wavBytes)
         file.absolutePath
+    }
+
+    internal fun isWavContainer(bytes: ByteArray): Boolean {
+        if (bytes.size < 12) return false
+        return bytes[0] == 'R'.code.toByte() &&
+            bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() &&
+            bytes[3] == 'F'.code.toByte() &&
+            bytes[8] == 'W'.code.toByte() &&
+            bytes[9] == 'A'.code.toByte() &&
+            bytes[10] == 'V'.code.toByte() &&
+            bytes[11] == 'E'.code.toByte()
+    }
+
+    internal fun parseSampleRateFromMimeType(mimeType: String?, defaultRate: Int = 24_000): Int {
+        if (mimeType.isNullOrBlank()) return defaultRate
+        val match = Regex("rate\\s*=\\s*(\\d+)", RegexOption.IGNORE_CASE).find(mimeType)
+        return match?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(8_000, 48_000) ?: defaultRate
     }
 
     private fun wrapPcmInWav(
@@ -243,14 +283,17 @@ object VideoMediaHelper {
             for (i in 0 until count) {
                 val fraction = if (count == 1) 0.5f else i.toFloat() / (count - 1).toFloat()
                 val timeMs = start + (span * fraction).toLong()
-                val raw = retriever.getFrameAtTime(
-                    timeMs * 1000L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                )
-                if (raw != null) {
-                    val scaled = scaleBitmapDown(raw, MAX_AI_FRAME_DIMENSION)
-                    if (scaled !== raw) raw.recycle()
-                    frames.add(scaled)
+                try {
+                    val raw = retriever.getFrameAtTime(
+                        timeMs * 1000L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    )
+                    if (raw != null) {
+                        val safe = ensureSoftwareArgbBitmap(scaleBitmapDown(raw, MAX_AI_FRAME_DIMENSION), raw)
+                        frames.add(safe)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Skipping AI keyframe at ${timeMs}ms", e)
                 }
             }
         } catch (e: Exception) {
@@ -341,6 +384,7 @@ object VideoMediaHelper {
             var baseTimeUs = -1L
 
             while (true) {
+                currentCoroutineContext().ensureActive()
                 bufferInfo.offset = 0
                 bufferInfo.size = extractor.readSampleData(buffer, 0)
                 if (bufferInfo.size < 0) break
@@ -394,14 +438,22 @@ object VideoMediaHelper {
         }
     }
 
-    fun saveFileToGallery(context: Context, file: File, fileName: String): Boolean {
+    fun saveFileToGallery(context: Context, file: File, fileName: String): Boolean =
+        saveVideoFileWithMimeToGallery(context, file, fileName, "video/mp4")
+
+    fun saveVideoFileWithMimeToGallery(
+        context: Context,
+        file: File,
+        fileName: String,
+        mimeType: String,
+    ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
         val resolver = context.contentResolver
         var insertedUri: Uri? = null
         return runCatching {
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.MIME_TYPE, mimeType)
                 put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/FrameCut")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
@@ -420,7 +472,7 @@ object VideoMediaHelper {
             true
         }.getOrElse {
             insertedUri?.let { uri -> runCatching { resolver.delete(uri, null, null) } }
-            Log.w(TAG, "Could not copy MP4 to MediaStore", it)
+            Log.w(TAG, "Could not copy video ($mimeType) to MediaStore", it)
             false
         }
     }
@@ -569,14 +621,88 @@ object VideoMediaHelper {
         context.startActivity(Intent.createChooser(intent, "Share AI Edit Plan"))
     }
 
-    fun shareVideoUri(context: Context, shareUri: Uri, title: String) {
+    fun shareVideoUri(context: Context, shareUri: Uri, title: String, mimeType: String = "video/mp4") {
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "video/mp4"
+            type = mimeType
             putExtra(Intent.EXTRA_STREAM, shareUri)
             putExtra(Intent.EXTRA_SUBJECT, title)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Share Video"))
+    }
+
+    fun openVideoExternal(context: Context, shareUri: Uri, mimeType: String = "video/mp4"): Boolean {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(shareUri, mimeType)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(Intent.createChooser(intent, "Putar Video"))
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun saveShotIllustrationBitmap(
+        context: Context,
+        projectId: String,
+        shotIndex: Int,
+        bitmap: Bitmap,
+    ): String = withContext(Dispatchers.IO) {
+        val dir = File(context.filesDir, "shot_images/$projectId").apply { mkdirs() }
+        val file = File(dir, "shot_${shotIndex}_${System.currentTimeMillis()}.jpg")
+        file.outputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        }
+        file.absolutePath
+    }
+
+    internal fun computeInSampleSize(srcWidth: Int, srcHeight: Int, maxDimension: Int): Int {
+        if (srcWidth <= 0 || srcHeight <= 0 || maxDimension <= 0) return 1
+        var inSampleSize = 1
+        var largest = maxOf(srcWidth, srcHeight)
+        while (largest / inSampleSize > maxDimension * 1.5f) {
+            inSampleSize *= 2
+        }
+        return inSampleSize.coerceAtLeast(1)
+    }
+
+    fun decodeSampledBitmapFromFile(path: String, maxDimension: Int): Bitmap? {
+        return runCatching {
+            val file = File(path)
+            if (!file.exists()) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimension)
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val raw = BitmapFactory.decodeFile(path, opts) ?: return null
+            val scaled = scaleBitmapDown(raw, maxDimension)
+            if (scaled !== raw && !raw.isRecycled) raw.recycle()
+            scaled
+        }.getOrNull()
+    }
+
+    fun decodeSampledBitmapFromUri(context: Context, uri: Uri, maxDimension: Int): Bitmap? {
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            } ?: return null
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimension)
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
+            } ?: return null
+            val scaled = scaleBitmapDown(raw, maxDimension)
+            if (scaled !== raw && !raw.isRecycled) raw.recycle()
+            scaled
+        }.getOrNull()
     }
 
     private fun queryDisplayName(context: Context, uri: Uri): String? {
@@ -608,5 +734,23 @@ object VideoMediaHelper {
         val targetW = (w * ratio).roundToInt().coerceAtLeast(1)
         val targetH = (h * ratio).roundToInt().coerceAtLeast(1)
         return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+    }
+
+    private fun ensureSoftwareArgbBitmap(scaled: Bitmap, original: Bitmap): Bitmap {
+        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && scaled.config == Bitmap.Config.HARDWARE) {
+            scaled.copy(Bitmap.Config.ARGB_8888, false)
+        } else if (scaled.config != Bitmap.Config.ARGB_8888) {
+            scaled.copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            scaled
+        }
+        if (result == null) {
+            if (scaled !== original && !scaled.isRecycled) scaled.recycle()
+            if (!original.isRecycled) return original
+            throw IllegalStateException("Unable to copy keyframe bitmap.")
+        }
+        if (scaled !== result && !scaled.isRecycled) scaled.recycle()
+        if (original !== result && original !== scaled && !original.isRecycled) original.recycle()
+        return result
     }
 }

@@ -1,9 +1,11 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,12 +21,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -49,12 +49,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ai.configureAppCheck
+import com.example.ai.updateDebugTokenFromIntent
 import com.example.model.AppTab
 import com.example.ui.FrameCutViewModel
 import com.example.ui.screens.AiDirectorScreen
 import com.example.ui.screens.EditorScreen
 import com.example.ui.screens.ProjectsLibraryScreen
-import com.example.ui.screens.StudioHomeScreen
+import com.example.ui.screens.RobotStudioScreen
 import com.example.ui.theme.CoralContainer
 import com.example.ui.theme.CoralPrimary
 import com.example.ui.theme.CyanAi
@@ -85,6 +86,12 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        updateDebugTokenFromIntent(this, intent)
+    }
 }
 
 @Composable
@@ -109,9 +116,20 @@ private fun FrameCutApp(
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val isChatStreaming by viewModel.isChatStreaming.collectAsStateWithLifecycle()
     val blueprintState by viewModel.blueprintState.collectAsStateWithLifecycle()
+    val scene3DState by viewModel.scene3DState.collectAsStateWithLifecycle()
+    val scene3DExportState by viewModel.scene3DExportState.collectAsStateWithLifecycle()
+    val autoProduceState by viewModel.autoProduceState.collectAsStateWithLifecycle()
     val promptSeed by viewModel.directorPromptSeed.collectAsStateWithLifecycle()
+    val styleSeed by viewModel.directorStyleSeed.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
+    val shotImageStates by viewModel.shotImageStates.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+    val cloudUser by viewModel.cloudUser.collectAsStateWithLifecycle()
+    val cloudProjects by viewModel.cloudProjects.collectAsStateWithLifecycle()
+    val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
+    val renderedVideos by viewModel.renderedVideos.collectAsStateWithLifecycle()
+    val robotMaterials by viewModel.robotMaterials.collectAsStateWithLifecycle()
+    val robotWorkState by viewModel.robotWorkState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -153,6 +171,24 @@ private fun FrameCutApp(
         onResult = { uri ->
             if (uri != null) {
                 viewModel.setBgmUri(uri)
+            }
+        },
+    )
+
+    val robotPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 8),
+        onResult = { uris ->
+            if (uris.isNotEmpty()) {
+                viewModel.addRobotPhotos(uris)
+            }
+        },
+    )
+
+    val robotVideoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 8),
+        onResult = { uris ->
+            if (uris.isNotEmpty()) {
+                viewModel.addRobotVideos(uris)
             }
         },
     )
@@ -224,6 +260,8 @@ private fun FrameCutApp(
                 onLanguageChange = { viewModel.setAiLanguage(it) },
                 onVoiceSelect = { viewModel.setVoiceoverVoice(it) },
                 onGenerateVoiceover = { script, voice -> viewModel.generateVoiceover(script, voice) },
+                onGenerateFreeVoiceover = { script, voice -> viewModel.generateFreeVoiceover(script, voice) },
+                onRunAutoEdit = { viewModel.runAiAutoEdit() },
                 onRunSmartCuts = { viewModel.runAiSmartCuts() },
                 onRunAutoCaptions = { viewModel.runAiAutoCaptions() },
                 onRunColorDirector = { viewModel.runAiColorDirector() },
@@ -253,7 +291,12 @@ private fun FrameCutApp(
                 onUpdateWatermark = { text, pos, opacity -> viewModel.updateWatermark(text, pos, opacity) },
                 onExportQualityChange = { viewModel.setExportQuality(it) },
                 onExportBurnIn = { viewModel.exportBurnInMp4() },
+                onExportAnimatedMp4 = { viewModel.exportAnimatedStoryboardMp4() },
                 onExportLossless = { viewModel.exportLosslessTrim() },
+                shotImageStates = shotImageStates,
+                onGenerateShotImage = { viewModel.generateShotCartoonImage(it) },
+                onGenerateAllShotImages = { viewModel.generateAllShotCartoonImages() },
+                onAttachShotPhoto = { idx, uri -> viewModel.attachShotPhotoUri(idx, uri) },
                 onCancelExport = { viewModel.cancelExport() },
                 onSaveSrtDownloads = { viewModel.saveSrtToDownloads() },
                 onSaveVoiceoverDownloads = { viewModel.saveVoiceoverToDownloads() },
@@ -275,6 +318,16 @@ private fun FrameCutApp(
             .background(ObsidianBg),
     ) {
         val useRail = maxWidth >= 680.dp
+        val navItems = listOf(
+            Triple(AppTab.STUDIO, stringResource(R.string.tab_studio), Pair(Icons.Rounded.SmartToy, Icons.Outlined.SmartToy)),
+            Triple(AppTab.PROJECTS, stringResource(R.string.tab_projects), Pair(Icons.Rounded.Folder, Icons.Outlined.Folder)),
+        )
+
+        if (activeTab == AppTab.DIRECTOR) {
+            BackHandler {
+                viewModel.selectTab(AppTab.STUDIO)
+            }
+        }
 
         Scaffold(
             containerColor = ObsidianBg,
@@ -286,15 +339,10 @@ private fun FrameCutApp(
                         containerColor = ObsidianSurface,
                         tonalElevation = 0.dp,
                     ) {
-                        val navItems = listOf(
-                            Triple(AppTab.STUDIO, stringResource(R.string.tab_studio), Pair(Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary)),
-                            Triple(AppTab.DIRECTOR, stringResource(R.string.tab_ai_director), Pair(Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome)),
-                            Triple(AppTab.PROJECTS, stringResource(R.string.tab_projects), Pair(Icons.Rounded.Folder, Icons.Outlined.Folder)),
-                        )
                         navItems.forEach { (tab, label, icons) ->
-                            val selected = activeTab == tab
-                            val accent = if (tab == AppTab.DIRECTOR) CyanAi else CoralPrimary
-                            val container = if (tab == AppTab.DIRECTOR) CyanContainer else CoralContainer
+                            val selected = activeTab == tab || (tab == AppTab.STUDIO && activeTab == AppTab.DIRECTOR)
+                            val accent = if (tab == AppTab.STUDIO) CyanAi else CoralPrimary
+                            val container = if (tab == AppTab.STUDIO) CyanContainer else CoralContainer
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(tab) },
@@ -329,15 +377,10 @@ private fun FrameCutApp(
                         containerColor = ObsidianSurface,
                         modifier = Modifier.windowInsetsPadding(WindowInsets(0, 0, 0, 0)),
                     ) {
-                        val navItems = listOf(
-                            Triple(AppTab.STUDIO, stringResource(R.string.tab_studio), Pair(Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary)),
-                            Triple(AppTab.DIRECTOR, stringResource(R.string.tab_ai_director), Pair(Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome)),
-                            Triple(AppTab.PROJECTS, stringResource(R.string.tab_projects), Pair(Icons.Rounded.Folder, Icons.Outlined.Folder)),
-                        )
                         navItems.forEach { (tab, label, icons) ->
-                            val selected = activeTab == tab
-                            val accent = if (tab == AppTab.DIRECTOR) CyanAi else CoralPrimary
-                            val container = if (tab == AppTab.DIRECTOR) CyanContainer else CoralContainer
+                            val selected = activeTab == tab || (tab == AppTab.STUDIO && activeTab == AppTab.DIRECTOR)
+                            val accent = if (tab == AppTab.STUDIO) CyanAi else CoralPrimary
+                            val container = if (tab == AppTab.STUDIO) CyanContainer else CoralContainer
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(tab) },
@@ -363,41 +406,108 @@ private fun FrameCutApp(
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                     when (activeTab) {
-                        AppTab.STUDIO -> StudioHomeScreen(
-                            projects = projects,
-                            onImportVideo = {
-                                singleVideoPicker.launch(
+                        AppTab.STUDIO -> RobotStudioScreen(
+                            materials = robotMaterials,
+                            workState = robotWorkState,
+                            renderedVideoCount = renderedVideos.size,
+                            onAddPhotos = {
+                                robotPhotoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onAddVideos = {
+                                robotVideoPicker.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                 )
                             },
-                            onImportMultiClip = {
-                                multiVideoPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                            onRemoveMaterial = { viewModel.removeRobotMaterial(it) },
+                            onClearMaterials = { viewModel.clearRobotMaterials() },
+                            onExecute = { prompt, aspect, secs, quality, mode ->
+                                viewModel.executeRobotEditor(
+                                    prompt = prompt,
+                                    aspectRatio = aspect,
+                                    targetSeconds = secs,
+                                    quality = quality,
+                                    mode = mode,
                                 )
                             },
-                            onOpenDirector = { viewModel.selectTab(AppTab.DIRECTOR) },
-                            onOpenProjectsTab = { viewModel.selectTab(AppTab.PROJECTS) },
-                            onOpenTemplate = { viewModel.createProjectFromTemplate(it) },
-                            onSeedDirectorTemplate = { viewModel.openDirectorWithTemplate(it) },
-                            onOpenProject = { viewModel.openProject(it) },
-                            onDuplicateProject = { viewModel.duplicateProject(it) },
-                            onDeleteProject = { viewModel.deleteProject(it) },
+                            onCancelWork = { viewModel.cancelRobotWork() },
+                            onResetWork = { viewModel.resetRobotWork() },
+                            onSaveToGallery = { viewModel.saveRenderedVideoToGalleryAgain(it) },
+                            onOpenInEditor = { viewModel.openAutoProducedProject(it) },
+                            onOpenResultsTab = { viewModel.selectTab(AppTab.PROJECTS) },
                         )
                         AppTab.DIRECTOR -> AiDirectorScreen(
                             blueprintState = blueprintState,
+                            scene3DState = scene3DState,
+                            scene3DExportState = scene3DExportState,
                             promptSeed = promptSeed,
+                            styleSeed = styleSeed,
                             onConsumeSeed = { viewModel.consumeDirectorPromptSeed() },
+                            onConsumeStyleSeed = { viewModel.consumeDirectorStyleSeed() },
                             onGenerate = { topic, format, secs, tone, language ->
                                 viewModel.generateStoryboardBlueprint(topic, format, secs, tone, language)
                             },
                             onOpenBlueprintInEditor = { blueprint, language ->
                                 viewModel.openBlueprintInEditor(blueprint, language)
                             },
+                            onGenerateScene3D = { topic, secs, aspect, tone, language ->
+                                viewModel.generateScene3D(topic, secs, aspect, tone, language)
+                            },
+                            onLoadScene3DPreset = { presetId, secs, aspect ->
+                                viewModel.loadScene3DPreset(presetId, secs, aspect)
+                            },
+                            onScene3DExportProgress = { progress, label ->
+                                viewModel.updateScene3DExportProgress(progress, label)
+                            },
+                            onScene3DRecordedDone = { file, title, mime ->
+                                viewModel.saveScene3DRecordedFileToGallery(file, title, mime)
+                            },
+                            onScene3DExportError = { msg ->
+                                viewModel.setScene3DExportError(msg)
+                            },
+                            onExportScene3DMp4 = { spec, language, controller ->
+                                viewModel.exportScene3DMp4(
+                                    spec = spec,
+                                    language = language,
+                                    fetchFrameBitmap = { timeMs -> controller.captureFrameBitmap(timeMs) },
+                                    onCompleteUi = { controller.endDeterministicExport() },
+                                )
+                            },
+                            onCancelScene3DExport = { viewModel.cancelScene3DExport() },
+                            onResetScene3DExport = { viewModel.resetScene3DExportState() },
+                            autoProduceState = autoProduceState,
+                            onRunAutoProduce = { topic, mode, format, secs, aspect3D, tone, language, autoExportMp4 ->
+                                viewModel.runOnePromptAutoProduce(
+                                    topic = topic,
+                                    mode = mode,
+                                    format = format,
+                                    targetSeconds = secs,
+                                    aspectRatio3D = aspect3D,
+                                    tone = tone,
+                                    language = language,
+                                    autoExportMp4 = autoExportMp4,
+                                )
+                            },
+                            onCancelAutoProduce = { viewModel.cancelAutoProduce() },
+                            onResetAutoProduce = { viewModel.resetAutoProduce() },
+                            onOpenAutoProducedProject = { projectId -> viewModel.openAutoProducedProject(projectId) },
+                            onRenderAutoProducedMp4 = { projectId -> viewModel.renderMp4ForAutoProducedProject(projectId) },
                         )
                         AppTab.PROJECTS -> ProjectsLibraryScreen(
                             projects = projects,
+                            renderedVideos = renderedVideos,
+                            onSaveRenderedToGallery = { viewModel.saveRenderedVideoToGalleryAgain(it) },
+                            onDeleteRenderedVideo = { viewModel.deleteRenderedVideo(it) },
                             searchQuery = searchQuery,
                             activeFilter = projectFilter,
+                            cloudUser = cloudUser,
+                            cloudProjectCount = cloudProjects.size,
+                            cloudSyncState = cloudSyncState,
+                            onBeforeSignOut = { viewModel.prepareForCloudSignOut() },
+                            onCloudAuthChanged = { viewModel.refreshCloudAuth() },
+                            onBackupAllToCloud = { viewModel.backupAllProjectsToCloud() },
+                            onRestoreFromCloud = { viewModel.restoreProjectsFromCloud() },
                             onSearchChange = { viewModel.updateSearchQuery(it) },
                             onFilterSelect = { viewModel.selectProjectFilter(it) },
                             onOpenProject = { viewModel.openProject(it) },

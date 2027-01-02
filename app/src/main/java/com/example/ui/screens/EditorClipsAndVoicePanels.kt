@@ -45,8 +45,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -133,13 +135,15 @@ fun ClipsToolPanel(
 
         // Clip transition chips for multi-clip sequences
         if (clips.size > 1) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text("Transisi antar klip", style = MaterialTheme.typography.labelLarge, color = InkSecondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     ClipTransition.entries.forEach { tr ->
                         val selected = project.clipTransition == tr
                         FilterChip(
@@ -305,6 +309,7 @@ fun VoiceoverStudioCard(
     voiceoverState: VoiceoverUiState,
     onVoiceSelect: (AiVoice) -> Unit,
     onGenerateVoiceover: (script: String, voice: AiVoice) -> Unit,
+    onGenerateFreeVoiceover: (script: String, voice: AiVoice) -> Unit = onGenerateVoiceover,
     onSaveVoiceoverDownloads: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -319,6 +324,22 @@ fun VoiceoverStudioCard(
     }
     var isPlayingWav by remember { mutableStateOf(false) }
     var audioPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var autoFillHint by remember { mutableStateOf<String?>(null) }
+    var playbackError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(project.voiceoverScript, project.aiHook, project.captions) {
+        if (scriptDraft.isBlank()) {
+            val candidate = project.voiceoverScript.ifBlank {
+                project.aiHook.ifBlank {
+                    project.captions.joinToString(". ") { it.text }
+                }
+            }
+            if (candidate.isNotBlank()) {
+                scriptDraft = candidate
+                autoFillHint = null
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -366,18 +387,32 @@ fun VoiceoverStudioCard(
                                 append(project.aiHook)
                             }
                         }
-                        if (filled.isNotBlank()) scriptDraft = filled
+                        if (filled.isNotBlank()) {
+                            scriptDraft = filled
+                            autoFillHint = null
+                        } else {
+                            autoFillHint = "Belum ada caption/storyboard — jalankan Auto-Caption dulu atau ketik manual."
+                        }
                     },
                     shape = RoundedCornerShape(8.dp),
                     color = CyanContainer,
+                    modifier = Modifier.minimumInteractiveComponentSize(),
                 ) {
                     Text(
                         text = "Auto-fill script",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = CyanAi,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                 }
+            }
+
+            if (autoFillHint != null) {
+                Text(
+                    text = autoFillHint.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = InkMuted,
+                )
             }
 
             // Voice selector chips
@@ -442,27 +477,46 @@ fun VoiceoverStudioCard(
             }
 
             Button(
-                onClick = { onGenerateVoiceover(scriptDraft, project.voiceoverVoice) },
+                onClick = { onGenerateFreeVoiceover(scriptDraft, project.voiceoverVoice) },
                 enabled = voiceoverState !is VoiceoverUiState.Generating && scriptDraft.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = CoralPrimary,
+                    containerColor = StatusSuccess,
                     contentColor = ObsidianBg,
                 ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
-                    .testTag("generate_voiceover_button"),
+                    .testTag("generate_free_voiceover_button"),
             ) {
                 if (voiceoverState is VoiceoverUiState.Generating) {
                     CircularProgressIndicator(color = ObsidianBg, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Menghasilkan suara AI…", fontWeight = FontWeight.Bold)
+                    Text("Membuat suara…", fontWeight = FontWeight.Bold)
                 } else {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Generate Voiceover (${project.aiLanguage.shortLabel})", fontWeight = FontWeight.Bold)
+                    Text("Narator Gratis (TTS HP · 0 Kuota)", fontWeight = FontWeight.Bold)
                 }
+            }
+
+            OutlinedButton(
+                onClick = { onGenerateVoiceover(scriptDraft, project.voiceoverVoice) },
+                enabled = voiceoverState !is VoiceoverUiState.Generating && scriptDraft.isNotBlank(),
+                border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("generate_voiceover_button"),
+            ) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = CoralPrimary, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    "Suara AI (${project.aiLanguage.shortLabel} · Kuota Gemini)",
+                    color = CoralPrimary,
+                    style = MaterialTheme.typography.labelLarge,
+                )
             }
 
             if (!wavPath.isNullOrBlank() && java.io.File(wavPath).exists()) {
@@ -482,22 +536,35 @@ fun VoiceoverStudioCard(
                         Surface(
                             onClick = {
                                 if (isPlayingWav) {
-                                    runCatching {
-                                        audioPlayer?.stop()
-                                        audioPlayer?.release()
-                                    }
+                                    runCatching { audioPlayer?.stop() }
+                                    runCatching { audioPlayer?.release() }
                                     audioPlayer = null
                                     isPlayingWav = false
                                 } else {
+                                    playbackError = null
                                     runCatching {
                                         audioPlayer?.release()
                                         audioPlayer = MediaPlayer().apply {
                                             setDataSource(wavPath)
-                                            setOnCompletionListener { isPlayingWav = false }
+                                            setOnCompletionListener { mp ->
+                                                isPlayingWav = false
+                                                runCatching { mp.release() }
+                                                if (audioPlayer === mp) audioPlayer = null
+                                            }
+                                            setOnErrorListener { mp, _, _ ->
+                                                isPlayingWav = false
+                                                playbackError = "Gagal memutar audio voiceover."
+                                                runCatching { mp.release() }
+                                                if (audioPlayer === mp) audioPlayer = null
+                                                true
+                                            }
                                             prepare()
                                             start()
                                         }
                                         isPlayingWav = true
+                                    }.onFailure {
+                                        isPlayingWav = false
+                                        playbackError = "File audio tidak dapat diputar."
                                     }
                                 }
                             },
@@ -525,9 +592,9 @@ fun VoiceoverStudioCard(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "Suara ${project.voiceoverVoice.label} · WAV 24kHz",
+                                text = playbackError ?: "Suara ${project.voiceoverVoice.label} · WAV 24kHz",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = InkSecondary,
+                                color = if (playbackError != null) OnErrorContainerDark else InkSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

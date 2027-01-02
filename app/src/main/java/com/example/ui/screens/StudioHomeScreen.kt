@@ -14,37 +14,58 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.ViewInAr
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.media.DeviceSpecsHelper
+import com.example.media.RenderedVideoEntry
+import com.example.media.VideoMediaHelper
 import com.example.model.QuickTemplate
 import com.example.model.StudioQuickTemplates
 import com.example.model.VideoProject
 import com.example.ui.components.AiBadge
+import com.example.ui.components.Mp4PreviewDialog
 import com.example.ui.components.ProjectCard
 import com.example.ui.components.QuickTemplateCard
 import com.example.ui.components.StudioDrawableImage
@@ -58,13 +79,17 @@ import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceHigh
+import com.example.ui.theme.StatusSuccess
 
 @Composable
 fun StudioHomeScreen(
     projects: List<VideoProject>,
+    renderedVideos: List<RenderedVideoEntry> = emptyList(),
+    onDeleteRenderedVideo: (RenderedVideoEntry) -> Unit = {},
     onImportVideo: () -> Unit,
     onImportMultiClip: () -> Unit,
     onOpenDirector: () -> Unit,
+    onOpenDirector3D: () -> Unit = onOpenDirector,
     onOpenProjectsTab: () -> Unit,
     onOpenTemplate: (QuickTemplate) -> Unit,
     onSeedDirectorTemplate: (QuickTemplate) -> Unit,
@@ -73,6 +98,11 @@ fun StudioHomeScreen(
     onDeleteProject: (VideoProject) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    var showSpecsSheet by remember { mutableStateOf(false) }
+    var previewVideo by remember { mutableStateOf<RenderedVideoEntry?>(null) }
+    var videoToDelete by remember { mutableStateOf<RenderedVideoEntry?>(null) }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -119,7 +149,23 @@ fun StudioHomeScreen(
                             )
                         }
                     }
-                    AiBadge(text = stringResource(R.string.ai_powered_badge))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        AiBadge(text = stringResource(R.string.ai_powered_badge))
+                        IconButton(
+                            onClick = { showSpecsSheet = true },
+                            modifier = Modifier.testTag("studio_specs_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Memory,
+                                contentDescription = "Spec & Performa APK",
+                                tint = CyanAi,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -241,7 +287,7 @@ fun StudioHomeScreen(
                                     )
                                     Spacer(modifier = Modifier.size(6.dp))
                                     Text(
-                                        text = "AI Plan",
+                                        text = "Auto 10/10",
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                     )
                                 }
@@ -270,15 +316,74 @@ fun StudioHomeScreen(
                             .testTag("quick_multi_clip_button"),
                     )
                     QuickActionTile(
-                        icon = Icons.Rounded.AutoAwesome,
-                        label = stringResource(R.string.action_ai_storyboard),
-                        caption = "Script & shot cues",
+                        icon = Icons.Rounded.ViewInAr,
+                        label = "3D Video Gratis",
+                        caption = "Three.js · 0 biaya",
                         accent = CyanAi,
-                        onClick = onOpenDirector,
+                        onClick = onOpenDirector3D,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("quick_storyboard_button"),
+                            .testTag("quick_3d_video_button"),
                     )
+                }
+            }
+
+            // Playable MP4 Gallery Shelf (only shown when real rendered MP4 files exist)
+            if (renderedVideos.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Video Jadi (Siap Putar)",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = InkPrimary,
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = StatusSuccess.copy(alpha = 0.16f),
+                                ) {
+                                    Text(
+                                        text = "${renderedVideos.size} MP4",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = StatusSuccess,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Tersimpan lokal",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkSecondary,
+                            )
+                        }
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(renderedVideos, key = { it.id }) { entry ->
+                                RenderedVideoShelfCard(
+                                    entry = entry,
+                                    onPlay = { previewVideo = entry },
+                                    onShare = {
+                                        entry.shareUri?.let { uri ->
+                                            VideoMediaHelper.shareVideoUri(context, uri, entry.title)
+                                        }
+                                    },
+                                    onDelete = { videoToDelete = entry },
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -357,6 +462,182 @@ fun StudioHomeScreen(
                         onDelete = { onDeleteProject(project) },
                         modifier = Modifier.padding(horizontal = 20.dp),
                     )
+                }
+            }
+        }
+    }
+
+    if (showSpecsSheet) {
+        AppSpecsBottomSheet(
+            renderedVideoCount = renderedVideos.size,
+            onDismiss = { showSpecsSheet = false },
+        )
+    }
+
+    val activePreview = previewVideo
+    if (activePreview != null && activePreview.shareUri != null) {
+        Mp4PreviewDialog(
+            videoUri = activePreview.shareUri,
+            title = activePreview.title,
+            onDismiss = { previewVideo = null },
+        )
+    }
+
+    val pendingDelete = videoToDelete
+    if (pendingDelete != null) {
+        AlertDialog(
+            onDismissRequest = { videoToDelete = null },
+            containerColor = ObsidianBg,
+            title = { Text("Hapus Video MP4?", color = InkPrimary) },
+            text = {
+                Text(
+                    text = "\"${pendingDelete.title}\" (${DeviceSpecsHelper.formatStorageBytes(pendingDelete.sizeBytes)}) akan dihapus dari penyimpanan aplikasi.",
+                    color = InkSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteRenderedVideo(pendingDelete)
+                        videoToDelete = null
+                    },
+                    modifier = Modifier.testTag("confirm_delete_rendered_mp4"),
+                ) {
+                    Text("Hapus", color = CoralPrimary, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { videoToDelete = null }) {
+                    Text("Batal", color = InkSecondary)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun RenderedVideoShelfCard(
+    entry: RenderedVideoEntry,
+    onPlay: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Surface(
+        onClick = onPlay,
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianSurface,
+        border = BorderStroke(1.dp, if (entry.is3D) CyanAi.copy(alpha = 0.45f) else ObsidianBorder),
+        modifier = Modifier
+            .width(236.dp)
+            .testTag("rendered_video_card_${entry.id}"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (entry.is3D) CyanContainer else StatusSuccess.copy(alpha = 0.16f)
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (entry.is3D) Icons.Rounded.ViewInAr else Icons.Rounded.VideoFile,
+                        contentDescription = null,
+                        tint = if (entry.is3D) CyanAi else StatusSuccess,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = entry.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = InkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${if (entry.is3D) "3D MP4" else "MP4"} · ${DeviceSpecsHelper.formatStorageBytes(entry.sizeBytes)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = InkSecondary,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Surface(
+                    onClick = onPlay,
+                    shape = RoundedCornerShape(999.dp),
+                    color = CyanAi.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, CyanAi.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("rendered_video_play_${entry.id}"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(CyanAi),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = ObsidianBg,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                        Text(
+                            text = "Putar",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = CyanAi,
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onShare,
+                        enabled = entry.shareUri != null,
+                        modifier = Modifier.testTag("rendered_video_share_${entry.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Bagikan MP4",
+                            tint = InkPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("rendered_video_delete_${entry.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Hapus MP4",
+                            tint = CoralPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }

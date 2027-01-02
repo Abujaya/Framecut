@@ -13,13 +13,13 @@ enum class AppTab {
 }
 
 enum class EditorTool(val label: String) {
-    CLIPS("Clips"),
-    TRIM("Trim"),
-    AI("AI Tools"),
-    CAPTIONS("Captions"),
-    COLOR("Color"),
-    SPEED("Speed"),
-    CANVAS("Canvas"),
+    CLIPS("Klip"),
+    TRIM("Potong"),
+    AI("Robot AI"),
+    CAPTIONS("Subtitle"),
+    COLOR("Warna"),
+    SPEED("Kecepatan"),
+    CANVAS("Kanvas"),
 }
 
 enum class AiLanguage(
@@ -144,6 +144,46 @@ enum class FilterPreset(
         tintColor = Color(0xFFD6A86E),
         tintAlpha = 0.20f,
         badgeColor = Color(0xFFC99D66),
+    ),
+    CYBER_NEON(
+        id = "CYBER_NEON",
+        label = "Cyber Neon",
+        defaultBrightness = -0.02f,
+        defaultContrast = 1.24f,
+        defaultSaturation = 1.32f,
+        tintColor = Color(0xFF8B5CF6),
+        tintAlpha = 0.16f,
+        badgeColor = Color(0xFF9D6BFF),
+    ),
+    GOLDEN_HOUR(
+        id = "GOLDEN_HOUR",
+        label = "Golden Hour",
+        defaultBrightness = 0.05f,
+        defaultContrast = 1.10f,
+        defaultSaturation = 1.22f,
+        tintColor = Color(0xFFFFB74D),
+        tintAlpha = 0.16f,
+        badgeColor = Color(0xFFFFB74D),
+    ),
+    PASTEL_SOFT(
+        id = "PASTEL_SOFT",
+        label = "Pastel Soft",
+        defaultBrightness = 0.07f,
+        defaultContrast = 0.92f,
+        defaultSaturation = 0.84f,
+        tintColor = Color(0xFFF9A8D4),
+        tintAlpha = 0.14f,
+        badgeColor = Color(0xFFF48FB1),
+    ),
+    HDR_CRISP(
+        id = "HDR_CRISP",
+        label = "HDR Crisp",
+        defaultBrightness = 0.02f,
+        defaultContrast = 1.30f,
+        defaultSaturation = 1.28f,
+        tintColor = Color(0xFF0EA5E9),
+        tintAlpha = 0.06f,
+        badgeColor = Color(0xFF38BDF8),
     );
 
     companion object {
@@ -153,6 +193,42 @@ enum class FilterPreset(
                     it.label.equals(id, ignoreCase = true)
             } ?: ORIGINAL
     }
+}
+
+enum class SpeedCurvePreset(
+    val id: String,
+    val label: String,
+    val baseSpeed: Float,
+    val subtitle: String,
+) {
+    NORMAL("NORMAL", "Normal", 1.0f, "Konstan 1.0x"),
+    HERO_SLOWMO("HERO_SLOWMO", "Hero Slow", 0.5f, "Dramatis 0.5x"),
+    FLASH_IN("FLASH_IN", "Flash In", 1.5f, "Masuk cepat 1.5x"),
+    MONTAGE_FAST("MONTAGE_FAST", "Montage", 2.0f, "Tempo tinggi 2.0x"),
+    BEAT_BOUNCE("BEAT_BOUNCE", "Beat Sync", 1.25f, "Ritme reels 1.25x");
+
+    companion object {
+        fun fromId(id: String?): SpeedCurvePreset =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: NORMAL
+    }
+}
+
+/**
+ * Computes a smooth velocity multiplier for a normalized clip progress [0f..1f].
+ */
+fun computeSpeedCurveMultiplier(preset: SpeedCurvePreset, progress: Float): Float {
+    val t = progress.coerceIn(0f, 1f)
+    return when (preset) {
+        SpeedCurvePreset.NORMAL -> 1.0f
+        SpeedCurvePreset.HERO_SLOWMO -> when {
+            t < 0.25f -> 1.2f - (t / 0.25f) * 0.7f
+            t > 0.75f -> 0.5f + ((t - 0.75f) / 0.25f) * 0.7f
+            else -> 0.5f
+        }
+        SpeedCurvePreset.FLASH_IN -> if (t < 0.35f) 1.8f - (t / 0.35f) * 0.8f else 1.0f
+        SpeedCurvePreset.MONTAGE_FAST -> 1.4f + 0.6f * kotlin.math.sin(t * kotlin.math.PI).toFloat()
+        SpeedCurvePreset.BEAT_BOUNCE -> 1.0f + 0.45f * kotlin.math.abs(kotlin.math.sin(t * kotlin.math.PI * 2.0)).toFloat()
+    }.coerceIn(0.5f, 2.0f)
 }
 
 enum class CaptionStyle(val id: String, val label: String) {
@@ -261,6 +337,7 @@ data class StoryboardShot(
     val cameraCue: String,
     val visualDirection: String,
     val voiceover: String,
+    val imagePath: String? = null,
 )
 
 data class DirectorChatMessage(
@@ -579,16 +656,18 @@ object ProjectJsonCodec {
     fun encodeShots(shots: List<StoryboardShot>): String {
         val arr = JSONArray()
         shots.forEach { shot ->
-            arr.put(
-                JSONObject()
-                    .put("index", shot.index)
-                    .put("title", shot.title)
-                    .put("startMs", shot.startMs)
-                    .put("endMs", shot.endMs)
-                    .put("cameraCue", shot.cameraCue)
-                    .put("visualDirection", shot.visualDirection)
-                    .put("voiceover", shot.voiceover)
-            )
+            val obj = JSONObject()
+                .put("index", shot.index)
+                .put("title", shot.title)
+                .put("startMs", shot.startMs)
+                .put("endMs", shot.endMs)
+                .put("cameraCue", shot.cameraCue)
+                .put("visualDirection", shot.visualDirection)
+                .put("voiceover", shot.voiceover)
+            if (!shot.imagePath.isNullOrBlank()) {
+                obj.put("imagePath", shot.imagePath)
+            }
+            arr.put(obj)
         }
         return arr.toString()
     }
@@ -599,6 +678,7 @@ object ProjectJsonCodec {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { idx ->
                 val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val imagePath = obj.optString("imagePath", "").takeIf { it.isNotBlank() }
                 StoryboardShot(
                     index = obj.optInt("index", idx + 1),
                     title = obj.optString("title", "Shot ${idx + 1}"),
@@ -607,6 +687,7 @@ object ProjectJsonCodec {
                     cameraCue = obj.optString("cameraCue", ""),
                     visualDirection = obj.optString("visualDirection", ""),
                     voiceover = obj.optString("voiceover", ""),
+                    imagePath = imagePath,
                 )
             }
         }.getOrDefault(emptyList())

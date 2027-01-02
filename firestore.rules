@@ -1,0 +1,105 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCloudProject(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.aspectRatio in ['9:16', '16:9', '1:1', '4:5'] &&
+             data.filterPreset in ['ORIGINAL', 'CINEMATIC', 'WARM_FILM', 'TEAL_ORANGE', 'NOIR', 'VIVID', 'VINTAGE'] &&
+             data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 86400000 &&
+             data.trimStartMs is int && data.trimStartMs >= 0 && data.trimStartMs <= data.durationMs &&
+             data.trimEndMs is int && data.trimEndMs >= data.trimStartMs && data.trimEndMs <= data.durationMs &&
+             (!('brightness' in data) || (data.brightness is number && data.brightness >= -0.5 && data.brightness <= 0.5)) &&
+             (!('contrast' in data) || (data.contrast is number && data.contrast >= 0.5 && data.contrast <= 2.0)) &&
+             (!('saturation' in data) || (data.saturation is number && data.saturation >= 0.0 && data.saturation <= 2.0)) &&
+             (!('playbackSpeed' in data) || (data.playbackSpeed is number && data.playbackSpeed >= 0.25 && data.playbackSpeed <= 3.0)) &&
+             (!('captionStyle' in data) || (data.captionStyle in ['BOLD_POP', 'CINEMA', 'NEON', 'MINIMAL'])) &&
+             (!('captionPosition' in data) || (data.captionPosition in ['TOP', 'CENTER', 'BOTTOM'])) &&
+             (!('watermarkText' in data) || (data.watermarkText is string && data.watermarkText.size() <= 80)) &&
+             (!('watermarkPosition' in data) || (data.watermarkPosition in ['TOP_LEFT', 'TOP_RIGHT', 'BOTTOM_LEFT', 'BOTTOM_RIGHT'])) &&
+             (!('watermarkOpacity' in data) || (data.watermarkOpacity is number && data.watermarkOpacity >= 0.1 && data.watermarkOpacity <= 1.0)) &&
+             (!('musicMood' in data) || (data.musicMood is string && data.musicMood.size() <= 200)) &&
+             (!('aiLanguage' in data) || (data.aiLanguage in ['id-ID', 'en-US'])) &&
+             (!('aiSummary' in data) || (data.aiSummary is string && data.aiSummary.size() <= 1000)) &&
+             (!('aiHook' in data) || (data.aiHook is string && data.aiHook.size() <= 400)) &&
+             (!('voiceoverScript' in data) || (data.voiceoverScript is string && data.voiceoverScript.size() <= 4000)) &&
+             (!('templateBackdropResName' in data) || (data.templateBackdropResName is string && data.templateBackdropResName.size() <= 40)) &&
+             (!('captions' in data) || (data.captions is list && data.captions.size() <= 100 && (data.captions.size() == 0 || data.captions[0] is map))) &&
+             (!('aiCutSuggestions' in data) || (data.aiCutSuggestions is list && data.aiCutSuggestions.size() <= 50 && (data.aiCutSuggestions.size() == 0 || data.aiCutSuggestions[0] is map))) &&
+             (!('storyboardShots' in data) || (data.storyboardShots is list && data.storyboardShots.size() <= 50 && (data.storyboardShots.size() == 0 || data.storyboardShots[0] is map))) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/projects/{projectId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(projectId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(projectId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'aspectRatio', 'filterPreset',
+                         'durationMs', 'trimStartMs', 'trimEndMs',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'aspectRatio', 'filterPreset',
+                         'brightness', 'contrast', 'saturation', 'playbackSpeed',
+                         'durationMs', 'trimStartMs', 'trimEndMs',
+                         'captionStyle', 'captionPosition',
+                         'watermarkText', 'watermarkPosition', 'watermarkOpacity',
+                         'musicMood', 'aiLanguage', 'aiSummary', 'aiHook',
+                         'voiceoverScript', 'templateBackdropResName',
+                         'captions', 'aiCutSuggestions', 'storyboardShots',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCloudProject(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(projectId) &&
+                       isValidCloudProject(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'aspectRatio', 'filterPreset',
+                         'brightness', 'contrast', 'saturation', 'playbackSpeed',
+                         'durationMs', 'trimStartMs', 'trimEndMs',
+                         'captionStyle', 'captionPosition',
+                         'watermarkText', 'watermarkPosition', 'watermarkOpacity',
+                         'musicMood', 'aiLanguage', 'aiSummary', 'aiHook',
+                         'voiceoverScript', 'templateBackdropResName',
+                         'captions', 'aiCutSuggestions', 'storyboardShots',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(projectId);
+    }
+  }
+}

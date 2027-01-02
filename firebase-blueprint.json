@@ -1,0 +1,146 @@
+{
+  "entities": {
+    "CloudProject": {
+      "title": "CloudProject",
+      "description": "Per-user cloud-synced FrameCut video project metadata, edits, captions, AI cut suggestions, and storyboard blueprint.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Project title (1-120 chars)."
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["9:16", "16:9", "1:1", "4:5"],
+          "description": "Canvas aspect ratio preset ID."
+        },
+        "filterPreset": {
+          "type": "string",
+          "enum": ["ORIGINAL", "CINEMATIC", "WARM_FILM", "TEAL_ORANGE", "NOIR", "VIVID", "VINTAGE"],
+          "description": "Color grading filter preset ID."
+        },
+        "brightness": {
+          "type": "number",
+          "description": "Brightness adjustment (-0.5 to 0.5)."
+        },
+        "contrast": {
+          "type": "number",
+          "description": "Contrast multiplier (0.5 to 2.0)."
+        },
+        "saturation": {
+          "type": "number",
+          "description": "Saturation multiplier (0.0 to 2.0)."
+        },
+        "playbackSpeed": {
+          "type": "number",
+          "description": "Playback speed multiplier (0.25 to 3.0)."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Total clip duration in milliseconds."
+        },
+        "trimStartMs": {
+          "type": "integer",
+          "description": "Trim start position in milliseconds."
+        },
+        "trimEndMs": {
+          "type": "integer",
+          "description": "Trim end position in milliseconds."
+        },
+        "captionStyle": {
+          "type": "string",
+          "enum": ["BOLD_POP", "CINEMA", "NEON", "MINIMAL"],
+          "description": "Caption visual style preset ID."
+        },
+        "captionPosition": {
+          "type": "string",
+          "enum": ["TOP", "CENTER", "BOTTOM"],
+          "description": "Caption vertical placement ID."
+        },
+        "watermarkText": {
+          "type": "string",
+          "description": "Optional watermark or title overlay text (max 80 chars)."
+        },
+        "watermarkPosition": {
+          "type": "string",
+          "enum": ["TOP_LEFT", "TOP_RIGHT", "BOTTOM_LEFT", "BOTTOM_RIGHT"],
+          "description": "Watermark corner placement ID."
+        },
+        "watermarkOpacity": {
+          "type": "number",
+          "description": "Watermark opacity (0.1 to 1.0)."
+        },
+        "musicMood": {
+          "type": "string",
+          "description": "Suggested BGM mood/BPM (max 200 chars)."
+        },
+        "aiLanguage": {
+          "type": "string",
+          "enum": ["id-ID", "en-US"],
+          "description": "AI output language code."
+        },
+        "aiSummary": {
+          "type": "string",
+          "description": "AI editorial summary (max 1000 chars)."
+        },
+        "aiHook": {
+          "type": "string",
+          "description": "AI opening hook line (max 400 chars)."
+        },
+        "voiceoverScript": {
+          "type": "string",
+          "description": "AI voiceover script text (max 4000 chars)."
+        },
+        "templateBackdropResName": {
+          "type": "string",
+          "description": "Backdrop preset key (city or nature)."
+        },
+        "captions": {
+          "type": "array",
+          "description": "Bounded list (max 100) of caption cue maps."
+        },
+        "aiCutSuggestions": {
+          "type": "array",
+          "description": "Bounded list (max 50) of AI cut suggestion maps."
+        },
+        "storyboardShots": {
+          "type": "array",
+          "description": "Bounded list (max 50) of storyboard shot maps."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp (client writes FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp (client writes FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "aspectRatio",
+        "filterPreset",
+        "durationMs",
+        "trimStartMs",
+        "trimEndMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/projects/{projectId}": {
+      "schema": {
+        "$ref": "#/entities/CloudProject"
+      },
+      "description": "User-isolated cloud backup documents for FrameCut editing projects."
+    }
+  }
+}

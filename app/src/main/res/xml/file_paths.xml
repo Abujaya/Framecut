@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="exports" path="exports/" />
     <files-path name="voiceovers" path="voiceovers/" />
+    <files-path name="rendered_videos" path="rendered_videos/" />
 </paths>
