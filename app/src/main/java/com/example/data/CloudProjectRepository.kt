@@ -14,6 +14,7 @@ import com.example.model.StoryboardShot
 import com.example.model.VideoProject
 import com.example.model.WatermarkPosition
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentId
@@ -202,18 +203,30 @@ private fun VideoProject.toFirestoreMutableFields(): Map<String, Any> {
     )
 }
 
-class CloudProjectRepository(private val db: FirebaseFirestore) {
+class CloudProjectRepository(private val db: FirebaseFirestore?) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        runCatching {
+            if (FirebaseApp.getApps(context.applicationContext).isNotEmpty()) {
+                FirebaseFirestore.getInstance(
+                    context.applicationContext.getString(R.string.firestore_database_id)
+                )
+            } else {
+                null
+            }
+        }.getOrNull()
     )
 
-    private val auth = Firebase.auth
+    private val auth = runCatching { Firebase.auth }.getOrNull()
 
     private fun requireUserId(): String {
-        return auth.currentUser?.uid?.takeIf(String::isNotBlank)
+        return auth?.currentUser?.uid?.takeIf(String::isNotBlank)
             ?: throw IllegalStateException("Silakan masuk dengan Google terlebih dahulu untuk Cloud Sync.")
+    }
+
+    private fun requireDb(): FirebaseFirestore {
+        return db ?: throw IllegalStateException(
+            "Konfigurasi Firebase belum tersedia. Tambahkan google-services.json lalu build ulang aplikasi."
+        )
     }
 
     private fun sanitizeDocId(rawId: String): String {
@@ -223,9 +236,10 @@ class CloudProjectRepository(private val db: FirebaseFirestore) {
 
     fun observeCloudProjects(): Flow<List<CloudProject>> = flow {
         val uid = requireUserId()
+        val firestore = requireDb()
         val path = "users/$uid/projects"
         emitAll(
-            db.collection("users").document(uid).collection("projects")
+            firestore.collection("users").document(uid).collection("projects")
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -239,7 +253,7 @@ class CloudProjectRepository(private val db: FirebaseFirestore) {
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                    if (exceptionToLog != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                     }
                     throw error
@@ -248,12 +262,12 @@ class CloudProjectRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun upsertProject(project: VideoProject): Result<Unit> {
-        val uidSnapshot = auth.currentUser?.uid ?: "unauthenticated"
+        val uidSnapshot = auth?.currentUser?.uid ?: "unauthenticated"
         val docId = sanitizeDocId(project.id)
         val docPath = "users/$uidSnapshot/projects/$docId"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid).collection("projects").document(docId)
+            val ref = requireDb().collection("users").document(uid).collection("projects").document(docId)
             val existing = ref.get().await()
             val fields = project.toFirestoreMutableFields()
             if (existing.exists()) {
@@ -275,12 +289,12 @@ class CloudProjectRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun deleteProject(projectId: String): Result<Unit> {
-        val uidSnapshot = auth.currentUser?.uid ?: "unauthenticated"
+        val uidSnapshot = auth?.currentUser?.uid ?: "unauthenticated"
         val docId = sanitizeDocId(projectId)
         val docPath = "users/$uidSnapshot/projects/$docId"
         return try {
             val uid = requireUserId()
-            db.collection("users").document(uid).collection("projects").document(docId).delete().await()
+            requireDb().collection("users").document(uid).collection("projects").document(docId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
